@@ -168,6 +168,8 @@ export const api = {
   addChannel: (c: { name: string; streamUrl: string; group?: string; groupName?: string }) => call<Channel>("/v1/me/channels", json("POST", c)),
   editChannel: (id: string, patch: Partial<Channel>) => call<Channel>(`/v1/me/channels/${id}`, json("PATCH", patch)),
   deleteChannel: (id: string) => call<void>(`/v1/me/channels/${id}`, json("DELETE")),
+  deleteChannels: (ids: string[]) => call<{ deleted: number }>("/v1/me/channels/delete-many", json("POST", { ids })),
+  reorderChannels: (ids: string[], start: number) => call<{ updated: number }>("/v1/me/channels/reorder", json("POST", { ids, start })),
   /** `url` is the stream's own address; `proxy` is a signed same-origin relay for streams browsers cannot reach directly. */
   stream: async (id: string) => {
     const r = await call<{ url: string; proxy: string }>(`/v1/me/channels/${id}/stream`);

@@ -1,6 +1,7 @@
 // Two-level organisation (activity → group) and duplicate collapsing for the Live list.
 import type { Channel } from "./api";
 import { channelKey } from "./tools";
+import { GROUP_ORDER, groupsOf } from "./groups";
 
 const ACTIVITY_WORDS = new Set([
   "movies", "series", "classic", "entertainment", "comedy", "general", "lifestyle", "family", "culture", "cooking", "travel", "shop",
@@ -62,3 +63,41 @@ export function exactDuplicates(list: Channel[]): Channel[] {
 export const LEGAL_PLAYLISTS = [
   { name: "Free-TV (قنوات مجانية رسمية)", url: "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8" },
 ];
+
+/**
+ * Plan for a permanent clean-up and re-order, shown to the user before anything changes.
+ * - exact: copies with the very same stream link (always safe to remove; the first copy stays).
+ * - sameName: the same station under another link (kept copy = the best one: working, https, logo, guide).
+ *   Removing these also removes the backup links the player offers when one source fails, so it is optional.
+ * - order(dropSameName): the kept channels in the proposed order — favourites first, then Arabic, then each
+ *   category in the usual order; inside a category by its group (MBC, beIN, …) and then by name.
+ */
+export function planCleanup(all: Channel[], favs: string[], regionName: (code: string) => string, okIds?: Set<string>) {
+  const exact = exactDuplicates(all);
+  const exactIds = new Set(exact.map((c) => c.id));
+  const rest = all.filter((c) => !exactIds.has(c.id));
+  const best = new Map<string, Channel>();
+  for (const c of [...rest].sort((a, b) => a.sortOrder - b.sortOrder)) {
+    const k = channelKey(c.name);
+    if (!k) continue;
+    const cur = best.get(k);
+    if (!cur || score(c, okIds) > score(cur, okIds)) best.set(k, c);
+  }
+  const sameName = rest.filter((c) => { const k = channelKey(c.name); return !!k && best.get(k)!.id !== c.id; });
+  const sameNameIds = new Set(sameName.map((c) => c.id));
+  const favRank = new Map(favs.map((id, i) => [id, i]));
+  const rankOf = (c: Channel) => {
+    if (favRank.has(c.id)) return -1000 + favRank.get(c.id)!;
+    const gs = groupsOf(c);
+    const ranks = gs.map((g) => GROUP_ORDER.indexOf(g)).filter((i) => i > 0);
+    return ranks.length ? Math.min(...ranks) : GROUP_ORDER.length;
+  };
+  const collator = new Intl.Collator(["ar", "en"], { sensitivity: "base", numeric: true });
+  const order = (dropSameName: boolean) => {
+    const kept = rest.filter((c) => !dropSameName || !sameNameIds.has(c.id));
+    const keyed = kept.map((c) => ({ c, r: rankOf(c), g: subGroupOf(c, regionName) }));
+    keyed.sort((a, b) => Number(a.c.hidden) - Number(b.c.hidden) || a.r - b.r || collator.compare(a.g, b.g) || collator.compare(a.c.name, b.c.name));
+    return keyed.map((x) => x.c);
+  };
+  return { exact, sameName, order };
+}

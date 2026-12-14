@@ -46,6 +46,18 @@ describe("channels", () => {
     expect((await app.inject({ method: "GET", url: "/v1/me/channels", headers: bob })).json()).toEqual([]);
     expect((await app.inject({ method: "DELETE", url: `/v1/me/channels/${c.id}`, headers: alice })).statusCode).toBe(204);
   });
+
+  it("reorders and deletes many channels at once, only the caller's own", async () => {
+    const mk = async (name: string, h = alice) => (await app.inject({ method: "POST", url: "/v1/me/channels", headers: h, payload: { name, streamUrl: `https://example.org/${name}.m3u8` } })).json().id as string;
+    const [a, b, c] = [await mk("A1"), await mk("B1"), await mk("C1")];
+    const other = await mk("Bob1", bob);
+    expect((await app.inject({ method: "POST", url: "/v1/me/channels/reorder", headers: alice, payload: { ids: [c, a, b, other] } })).json()).toEqual({ updated: 3 });
+    const names = ((await app.inject({ url: "/v1/me/channels", headers: alice })).json() as { id: string; name: string }[]).filter((x) => [a, b, c].includes(x.id)).map((x) => x.name);
+    expect(names).toEqual(["C1", "A1", "B1"]);
+    expect((await app.inject({ method: "POST", url: "/v1/me/channels/delete-many", headers: alice, payload: { ids: [a, b, other] } })).json()).toEqual({ deleted: 2 });
+    expect((await app.inject({ url: "/v1/me/channels", headers: bob })).json()).toHaveLength(1);
+    expect((await app.inject({ method: "POST", url: "/v1/me/channels/reorder", headers: alice, payload: { ids: "x" } })).statusCode).toBe(400);
+  });
 });
 
 describe("playlist import/export + EPG", () => {

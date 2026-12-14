@@ -188,6 +188,19 @@ export class Store {
   async deleteChannel(userId: string, id: string) {
     return (await this.db.query("DELETE FROM user_channels WHERE user_id=$1 AND id=$2 RETURNING id", [userId, id])).rows.length > 0;
   }
+  /** Deletes many of the user's own channels in one statement; returns how many were removed. */
+  async deleteChannels(userId: string, ids: string[]) {
+    if (!ids.length) return 0;
+    return (await this.db.query("DELETE FROM user_channels WHERE user_id=$1 AND id = ANY($2::text[]) RETURNING id", [userId, ids])).rows.length;
+  }
+  /** Gives the listed channels positions start, start+1, ... in one statement (the user's own channels only). */
+  async reorderChannels(userId: string, ids: string[], start: number) {
+    if (!ids.length) return 0;
+    return (await this.db.query(
+      "UPDATE user_channels AS u SET sort_order = v.ord::int + $3 - 1 FROM unnest($2::text[]) WITH ORDINALITY AS v(id, ord) WHERE u.user_id=$1 AND u.id = v.id RETURNING u.id",
+      [userId, ids, start],
+    )).rows.length;
+  }
   async nextSortOrder(userId: string) {
     const r = await this.db.query<{ n: number | string }>("SELECT COALESCE(MAX(sort_order)+1,0) AS n FROM user_channels WHERE user_id=$1", [userId]);
     return Number(r.rows[0]?.n ?? 0);

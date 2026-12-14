@@ -365,6 +365,22 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
     return (await store.updateChannel(uidOf(req), id, patch)) ?? bad(reply, "Not found", 404);
   });
 
+  /** Bulk clean-up and ordering from the Live screen (in chunks, so very large lists stay under the body limit). */
+  const idList = (v: unknown, max = 5000): string[] | undefined =>
+    Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 200) ? [...new Set(v as string[])] : undefined;
+  app.post("/v1/me/channels/delete-many", async (req, reply) => {
+    const ids = idList(body(req).ids);
+    if (!ids) return bad(reply, "ids must be a list of up to 5000 channel ids");
+    return reply.send({ deleted: await store.deleteChannels(uidOf(req), ids) });
+  });
+  app.post("/v1/me/channels/reorder", async (req, reply) => {
+    const b = body(req);
+    const ids = idList(b.ids);
+    const start = b.start === undefined ? 0 : b.start;
+    if (!ids || !Number.isInteger(start) || (start as number) < 0 || (start as number) > 10_000_000) return bad(reply, "ids (up to 5000) and a whole-number start are required");
+    return reply.send({ updated: await store.reorderChannels(uidOf(req), ids, start as number) });
+  });
+
   app.delete("/v1/me/channels/:id", async (req, reply) => {
     return (await store.deleteChannel(uidOf(req), (req.params as { id: string }).id)) ? reply.code(204).send() : bad(reply, "Not found", 404);
   });

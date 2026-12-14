@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, persistToken, setBase, setOnUnauthorized, setToken, storedToken, type Channel, type NowNext, type Source, type Suggestion } from "./api";
 import { t, type Lang } from "./i18n";
 import { Player } from "./Player";
+import { YouTubePanel, YtFrame } from "./YouTube";
+import { forgetYtRecent, loadYtRecent, parseYouTube, pushYtRecent, ytKey, ytTitle, type YtItem } from "./youtube";
 import { SportsView } from "./SportsView";
 import { SportsNewsView } from "./SportsNewsView";
 import { AiButton } from "./AiPanel";
@@ -15,6 +17,7 @@ import { LEGAL_PLAYLISTS, collapseDuplicates, exactDuplicates, subGroupOf } from
 import { alternativesFor, clearRecent, loadFavs, loadRecent, pushRecent, saveFavs } from "./tools";
 import { applyLang, initialLang } from "./lang";
 import { ChannelCard, ChannelRow, Logo, Progress, Rail, progressOf, timeOf } from "./ChannelBrowser";
+import { CleanupPanel } from "./CleanupPanel";
 
 type Tab = "live" | "hub" | "web" | "youtube" | "news" | "guide" | "catalog" | "premium" | "manage";
 type View = "grid" | "list";
@@ -37,10 +40,10 @@ export function App() {
   const [username, setUsername] = useState<string>("");
   const [lang, setLang] = useState<Lang>(initialLang);
   useEffect(() => applyLang(lang), [lang]);
-  const [view, setView] = useState<View>(() => { try { return localStorage.getItem("receiver.view") === "list" ? "list" : "grid"; } catch { return "grid"; } });
+  const [view, setView] = useState<View>(() => { try { return localStorage.getItem("receiver.view") === "grid" ? "grid" : "list"; } catch { return "list"; } });
   useEffect(() => { try { localStorage.setItem("receiver.view", view); } catch { /* ignore */ } }, [view]);
   const [menu, setMenu] = useState<"" | "more" | "user">("");
-  const [mini, setMini] = useState(false); // the player floats in a corner while the channel grid is scrolled
+  const [cleanup, setCleanup] = useState(false);
   const slotRef = useRef<HTMLDivElement | null>(null);
   const [clock, setClock] = useState(() => Date.now()); // refreshes the programme progress bars
   useEffect(() => { const id = setInterval(() => setClock(Date.now()), 30_000); return () => clearInterval(id); }, []);
@@ -56,7 +59,21 @@ export function App() {
   const [sub, setSub] = useState(""); // group inside the chosen activity
   const [dedupe, setDedupe] = useState(() => { try { return localStorage.getItem("receiver.dedupe") !== "0"; } catch { return true; } });
   const [bulkBusy, setBulkBusy] = useState("");
-  const playChannel = useCallback((c: Channel) => { setSelected(c); setFailed(false); setPlayNonce((n) => n + 1); }, []);
+  // YouTube: a pasted link or a recent play shows in the same fixed stage; picking a channel ends it.
+  const [yt, setYt] = useState<YtItem | null>(null);
+  const [ytOpen, setYtOpen] = useState(false);
+  const [ytRecent, setYtRecent] = useState<YtItem[]>(loadYtRecent);
+  const playChannel = useCallback((c: Channel) => { setYt(null); setSelected(c); setFailed(false); setPlayNonce((n) => n + 1); }, []);
+  const playYt = useCallback((item: YtItem) => {
+    setYt(item);
+    setYtRecent(pushYtRecent(item));
+    if (!item.title) void ytTitle(item).then((title) => {
+      if (!title) return;
+      const named = { ...item, title };
+      setYt((cur) => (cur && ytKey(cur) === ytKey(item) ? named : cur));
+      setYtRecent(pushYtRecent(named));
+    });
+  }, []);
   const toggleFav = useCallback((id: string) => setFavs((f) => { const n = f.includes(id) ? f.filter((x) => x !== id) : [id, ...f]; saveFavs(n); return n; }), []);
   const [query, setQuery] = useState("");
   const [showAudit, setShowAudit] = useState(false);
@@ -293,15 +310,16 @@ export function App() {
     if (group.startsWith("src:") && sources.length > 0 && !sources.some((x) => `src:${x.id}` === group)) setGroup("all"); // the source was deleted
   }, [group, sources]);
 
-  // Mini player: once the stage scrolls out of view on a wide screen, the same player (not restarted) floats in a corner.
+  // Zapping keeps the playing channel in view in the list beside the player.
   useEffect(() => {
-    const el = slotRef.current;
-    if (!el || tab !== "live" || !selected || typeof IntersectionObserver === "undefined") { setMini(false); return; }
-    const wide = window.matchMedia("(min-width: 1000px)");
-    const io = new IntersectionObserver(([e]) => setMini(!!e && wide.matches && e.intersectionRatio < 0.3), { threshold: [0, 0.3, 1] });
-    io.observe(el);
-    return () => io.disconnect();
+    if (tab !== "live" || !selected) return;
+    const id = requestAnimationFrame(() => document.querySelector(".ch-list .active, .ch-grid .active")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    return () => cancelAnimationFrame(id);
   }, [tab, selected]);
+
+  const ytSel = useMemo(() => (selected ? parseYouTube(selected.streamUrl, selected.name) : null), [selected]);
+  useEffect(() => { if (selected && ytSel) setRecent(pushRecent(selected.id)); }, [selected, ytSel, playNonce]);
+  const ytChannels = useMemo(() => channels.filter((c) => !c.hidden && parseYouTube(c.streamUrl)), [channels]);
 
   if (!signedIn) return <SignIn onDone={() => setSignedIn(true)} />;
 
@@ -309,7 +327,7 @@ export function App() {
   const tabLabel = (x: Tab) => x === "hub" ? L("الترفيه", "Hub") : x === "web" ? L("بحث الويب", "Web search") : x === "youtube" ? "YouTube" : x === "news" ? L("الرياضة والأخبار", "Sports & news") : x === "live" ? L("مباشر", "Live") : s[x];
   const go = (x: Tab) => {
     setMenu("");
-    if (x === "youtube") { window.open("https://www.youtube.com", "_blank", "noopener"); return; }
+    if (x === "youtube") { setTab("live"); setYtOpen(true); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     setTab(x);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -339,7 +357,7 @@ export function App() {
             <button aria-expanded={menu === "more"} aria-pressed={MORE.includes(tab)} onClick={() => setMenu(menu === "more" ? "" : "more")}>⋯ {L("المزيد", "More")}</button>
             {menu === "more" && (
               <div className="menu" role="menu">
-                {MORE.map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}{x === "youtube" ? " ↗" : ""}</button>)}
+                {MORE.map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
               </div>
             )}
           </div>
@@ -383,14 +401,17 @@ export function App() {
 
       {tab === "live" && (
         <div className="live">
-          <section className={`stage${selected ? "" : " idle"}`} aria-label={L("المشغّل", "Player")}>
+          <section className={`stage${selected || yt ? "" : " idle"}`} aria-label={L("المشغّل", "Player")}>
             <div className="stage-slot" ref={slotRef}>
-              <div className={`stage-player${mini && selected ? " mini" : ""}`}>
-                {selected ? (
+              <div className="stage-player">
+                {yt ? (
+                  <YtFrame item={yt} title={yt.title} />
+                ) : selected && ytSel ? (
+                  <YtFrame item={ytSel} title={selected.name} />
+                ) : selected ? (
                   <>
                     <Player key={`${selected.id}:${playNonce}`} onFailed={() => setFailed(true)} onPlaying={() => { setFailed(false); setRecent(pushRecent(selected.id)); }} relayLabel={s.viaRelay} relayTip={s.viaRelayTip} playLabel={s.playBtn} fixedLabel={s.aiFixed} channelId={selected.id} onWatched={(sec) => void api.watch(selected.id, sec).catch(() => undefined)} />
                     {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
-                    {mini && <div className="mini-bar"><span dir="auto">{selected.name}</span><button className="ghost" aria-label={L("العودة إلى المشغّل", "Back to player")} onClick={() => slotRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>⤢</button></div>}
                   </>
                 ) : (
                   <div className="stage-empty">
@@ -403,7 +424,16 @@ export function App() {
               </div>
             </div>
             <aside className="stage-info">
-              {selected ? (
+              {yt ? (
+                <div className="yt-now">
+                  <span className="live-badge yt"><i />YouTube · {yt.kind === "live" ? L("بث مباشر", "Live") : yt.kind === "playlist" ? L("قائمة تشغيل", "Playlist") : L("فيديو", "Video")}</span>
+                  <h2 dir="auto">{yt.title || "YouTube"}</h2>
+                  <div className="yt-now-actions">
+                    <button className="ghost" onClick={() => setYt(null)}>{selected ? L(`عودة إلى ${selected.name}`, `Back to ${selected.name}`) : L("إيقاف", "Stop")}</button>
+                    {!ytOpen && <button className="ghost" onClick={() => setYtOpen(true)}>▶ {L("المزيد من يوتيوب", "More YouTube")}</button>}
+                  </div>
+                </div>
+              ) : selected ? (
                 <>
                   <div className="now-head">
                     <Logo channel={selected} size="lg" />
@@ -438,6 +468,8 @@ export function App() {
             </aside>
           </section>
 
+          <div className="side">
+          {ytOpen && <YouTubePanel lang={lang} channels={ytChannels} recent={ytRecent} activeKey={yt ? ytKey(yt) : ""} activeChannelId={!yt && ytSel ? selected?.id : undefined} onPlay={playYt} onPlayChannel={playChannel} onClearRecent={() => setYtRecent(forgetYtRecent())} onClose={() => setYtOpen(false)} />}
           {!hits && (
             <div className="rails">
               <Rail title={`★ ${L("المفضلة", "Favourites")}`} channels={favChannels} activeId={selected?.id} onPlay={playChannel} />
@@ -457,6 +489,7 @@ export function App() {
                     {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.count})</option>)}
                   </select>
                 )}
+                <button className="cleanup-btn" onClick={() => setCleanup(true)} disabled={!channels.length}>🧹 {L("حذف المكررات والترتيب", "Duplicates & order")}{exact.length ? <small>{exact.length.toLocaleString()}</small> : null}</button>
                 <div className="seg" role="group" aria-label={L("طريقة العرض", "View")}>
                   <button aria-pressed={view === "grid"} onClick={() => setView("grid")} title={L("بطاقات", "Cards")}>▦</button>
                   <button aria-pressed={view === "list"} onClick={() => setView("list")} title={L("قائمة", "List")}>☰</button>
@@ -521,7 +554,7 @@ export function App() {
               <summary>🛠 {L("أدوات الصيانة والتنظيف", "Maintenance tools")}</summary>
               <div className="drawer-body">
                 <div className="bulkbar">
-                  {exact.length > 0 && <button type="button" disabled={!!bulkBusy} onClick={deleteExact}>🗑 {L(`حذف النسخ المتطابقة نهائيًا (${exact.length})`, `Delete exact copies (${exact.length})`)}</button>}
+                  <button type="button" disabled={!!bulkBusy || !channels.length} onClick={() => setCleanup(true)}>🧹 {L("حذف المكررات وترتيب القنوات", "Delete duplicates & re-order")}</button>
                   <button type="button" className="primary" disabled={!!bulkBusy} onClick={addAllLegal}>＋ {L("إضافة كل القنوات المجانية القانونية", "Add all free legal channels")}</button>
                   {bulkBusy && <span className="hint" role="status">{bulkBusy}</span>}
                 </div>
@@ -547,6 +580,7 @@ export function App() {
               </div>
             </details>
           </section>
+          </div>
         </div>
       )}
       <div className="page">
@@ -559,6 +593,7 @@ export function App() {
         {tab === "manage" && <ManageView s={s} channels={channels} suggestions={suggestions} refresh={refresh} run={run} onAccountDeleted={signOut} />}
       </div>
 
+      {cleanup && <CleanupPanel lang={lang} channels={channels} favs={favs} regionName={regionName} okIds={okIds} onClose={() => setCleanup(false)} onDone={refresh} />}
       <nav className="bottombar" aria-label={L("التنقل", "Navigation")}>
         {BOTTOM.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}
         <button aria-pressed={MORE.includes(tab) || tab === "catalog"} onClick={() => setMenu(menu === "more" ? "" : "more")}><span aria-hidden="true">⋯</span><small>{L("المزيد", "More")}</small></button>
