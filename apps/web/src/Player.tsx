@@ -191,11 +191,10 @@ export function Player({ channelId, onWatched, onFailed, onPlaying: onPlayingCb,
         </div>
       )}
       {subsOn && subLines.length > 0 && <div className="subs" dir="rtl" lang="ar" aria-live="polite">{subLines.map((l, i) => <p key={i}>{l}</p>)}</div>}
-      {subsOn && subNote && <p className="subnote" dir="rtl">{subNote}</p>}
       {tap && <button type="button" className="bigplay" onClick={() => { setTap(false); void ref.current?.play(); }}>▶ {playLabel}</button>}
       <div className="fs">
         <button type="button" className={engineChoice !== "auto" ? "subbtn on" : "subbtn"} onClick={() => setShowEngines((x) => !x)} aria-expanded={showEngines} title="محرك التشغيل" aria-label="محرك التشغيل">⚙</button>
-        <button type="button" className={subsOn ? "subbtn on" : "subbtn"} aria-pressed={subsOn} onClick={() => setSubsOn((x) => !x)} title="ترجمة عربية" aria-label="ترجمة عربية">ع</button>
+        <button type="button" className={subsOn ? "subbtn on" : "subbtn"} aria-pressed={subsOn} onClick={() => setSubsOn((x) => !x)} title={subsOn && subNote ? subNote : "ترجمة عربية"} aria-label={subsOn && subNote ? `ترجمة عربية: ${subNote}` : "ترجمة عربية"}>ع</button>
         {pipOk && <button type="button" onClick={pip} aria-label="Picture in picture" title="Picture in picture">⧉</button>}
         <button type="button" onClick={() => setTheater((t) => !t)} aria-label="Wide view" title="Wide view">▭</button>
         <button type="button" onClick={fullscreen} aria-label="Fullscreen" title="Fullscreen">⛶</button>
