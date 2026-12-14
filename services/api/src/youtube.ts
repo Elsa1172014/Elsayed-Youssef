@@ -143,6 +143,17 @@ export async function channelFeed(channelId: string, fetcher: Fetcher = fetch): 
 
 /** A category's videos: its YouTube search first, then its channel feeds mixed in when the search is thin. */
 export async function categoryFeed(cat: YtCategory, fetcher: Fetcher = fetch): Promise<{ videos: YtVideo[]; via: "search" | "rss" | "none" }> {
+  if (cat.id === "home") {
+    // The home page mixes the newest of each section, a few from each in turn.
+    const parts = await Promise.all(["news", "series", "sports", "live", "kids", "music"].map((id) => {
+      const c = YT_CATEGORIES.find((x) => x.id === id)!;
+      return searchYouTube(c.query, fetcher, id === "live");
+    }));
+    const mixed: YtVideo[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) for (const p of parts) { const v = p[i]; if (v && !seen.has(v.id)) { seen.add(v.id); mixed.push(v); } }
+    if (mixed.length >= 8) return { videos: mixed.slice(0, 48), via: "search" };
+  }
   const found = await searchYouTube(cat.query, fetcher, cat.id === "live");
   if (found.length >= 8) return { videos: found, via: "search" };
   const feeds = await Promise.all(cat.channels.map((c) => channelFeed(c, fetcher)));
