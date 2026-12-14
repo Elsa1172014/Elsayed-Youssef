@@ -3,7 +3,6 @@ import { api, persistToken, setBase, setOnUnauthorized, setToken, storedToken, t
 import { t, type Lang } from "./i18n";
 import { Player } from "./Player";
 import { YouTubePanel, YtFrame } from "./YouTube";
-import { YouTubeFeed } from "./YouTubeFeed";
 import { NilesatPanel } from "./NilesatPanel";
 import { forgetYtRecent, loadYtRecent, parseYouTube, pushYtRecent, ytKey, ytTitle, type YtItem } from "./youtube";
 import { SportsView } from "./SportsView";
@@ -327,16 +326,29 @@ export function App() {
 
   const L = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const tabLabel = (x: Tab) => x === "hub" ? L("الترفيه", "Hub") : x === "web" ? L("بحث الويب", "Web search") : x === "youtube" ? "YouTube" : x === "news" ? L("الرياضة والأخبار", "Sports & news") : x === "live" ? L("مباشر", "Live") : s[x];
-  // One tap on YouTube enters YouTube: the screen stays fixed and YouTube's videos scroll beside it.
+  // One tap on YouTube plays at once: the last YouTube video, else the first YouTube channel in the list.
+  // With nothing to play yet, the YouTube panel comes into view with its link box ready.
   const openYouTube = () => {
     setTab("live");
     setYtOpen(true);
+    const playing = !!yt || !!ytSel;
+    const last = ytRecent[0];
+    const firstChannel = ytChannels[0];
+    if (!playing && last) playYt(last);
+    else if (!playing && firstChannel) playChannel(firstChannel);
+    const started = playing || !!last || !!firstChannel;
     window.scrollTo({ top: 0, behavior: "smooth" });
+    window.setTimeout(() => {
+      const panel = document.querySelector<HTMLElement>(".yt-panel");
+      if (!panel) return;
+      if (!started) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const target = panel.querySelector<HTMLElement>(started ? ".yt-tile" : ".yt-form input");
+      target?.focus({ preventScroll: started });
+    }, 60);
   };
   const go = (x: Tab) => {
     setMenu("");
     if (x === "youtube") { openYouTube(); return; }
-    if (ytOpen) { setYtOpen(false); if (x === "live") setYt(null); }
     setTab(x);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -456,8 +468,8 @@ export function App() {
             </aside>
           </section>
 
-          <div className={`side${ytOpen ? " yt-mode" : ""}`}>
-          {ytOpen && <YouTubeFeed lang={lang} activeId={yt?.id ?? ""} onPlay={playYt} onFirst={(item) => { if (!yt) playYt(item); }} />}
+          <div className="side">
+          {ytOpen && <YouTubePanel lang={lang} channels={ytChannels} recent={ytRecent} activeKey={yt ? ytKey(yt) : ""} activeChannelId={!yt && ytSel ? selected?.id : undefined} onPlay={playYt} onPlayChannel={playChannel} onClearRecent={() => setYtRecent(forgetYtRecent())} onClose={() => setYtOpen(false)} />}
           {!hits && (
             <div className="rails">
               <Rail title={`★ ${L("المفضلة", "Favourites")}`} channels={favChannels} activeId={selected?.id} onPlay={playChannel} />
