@@ -421,6 +421,36 @@ export function App() {
                 )}
               </div>
             </div>
+            <div className="groupbar">
+            {!hits && (
+              <div className="chips" role="tablist" aria-label={L("التصنيفات", "Categories")}>
+                {GROUP_ORDER.filter((g) => g === "all" || counts[g] > 0).map((g) => (
+                  <button key={g} role="tab" aria-selected={group === g} onClick={() => setGroup(g)}>
+                    <span aria-hidden="true">{GROUP_ICON[g]}</span>{s[`g_${g}` as keyof typeof s]} <small>{counts[g]}</small>
+                  </button>
+                ))}
+                <button role="tab" aria-selected={group === "fav"} onClick={() => setGroup("fav")}><span aria-hidden="true">★</span>{L("المفضلة", "Favourites")} <small>{favs.length}</small></button>
+                {sources.filter((src) => src.type !== "xmltv").map((src) => (
+                  <button key={src.id} className="srcchip" role="tab" aria-selected={group === `src:${src.id}`} onClick={() => setGroup(`src:${src.id}`)} title={sourceCounts.get(src.id) ? undefined : s.emptySource}>
+                    <span aria-hidden="true">▤</span>{src.name} <small>{sourceCounts.get(src.id) ?? 0}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+            {!hits && subGroups.length > 1 && (
+              <div className="chips sub" role="tablist" aria-label={L("المجموعات داخل التصنيف", "Groups in this category")}>
+                <button role="tab" aria-selected={sub === ""} onClick={() => setSub("")}>{L("كل المجموعات", "All groups")} <small>{subGroups.length}</small></button>
+                {subGroups.length <= 30 ? subGroups.map(([g, n]) => (
+                  <button key={g} role="tab" aria-selected={sub === g} onClick={() => setSub(g)}>{g} <small>{n}</small></button>
+                )) : (
+                  <select aria-label={L("المجموعة", "Group")} value={sub} onChange={(e) => setSub(e.target.value)}>
+                    <option value="">{L("اختر مجموعة…", "Choose a group…")}</option>
+                    {subGroups.map(([g, n]) => <option key={g} value={g}>{g} ({n})</option>)}
+                  </select>
+                )}
+              </div>
+            )}
+            </div>
             <aside className="stage-info">
               {yt ? (
                 <div className="yt-now">
@@ -461,8 +491,6 @@ export function App() {
           {!hits && (
             <div className="rails">
               <Rail title={`★ ${L("المفضلة", "Favourites")}`} channels={favChannels} activeId={selected?.id} onPlay={playChannel} />
-              <Rail title={`🕘 ${L("تابع المشاهدة", "Continue watching")}`} channels={recentChannels} activeId={selected?.id} onPlay={playChannel} action={<button className="ghost small" onClick={() => { clearRecent(); setRecent([]); }}>{L("مسح", "Clear")}</button>} />
-              <Rail title={`✦ ${s.forYou}`} channels={recChannels} activeId={selected?.id} onPlay={playChannel} />
             </div>
           )}
 
@@ -485,36 +513,6 @@ export function App() {
                 </div>
               </div>
             </div>
-            {!hits && (
-              <div className="chips" role="tablist" aria-label={L("التصنيفات", "Categories")}>
-                {GROUP_ORDER.filter((g) => g === "all" || counts[g] > 0).map((g) => (
-                  <button key={g} role="tab" aria-selected={group === g} onClick={() => setGroup(g)}>
-                    <span aria-hidden="true">{GROUP_ICON[g]}</span>{s[`g_${g}` as keyof typeof s]} <small>{counts[g]}</small>
-                  </button>
-                ))}
-                <button role="tab" aria-selected={group === "fav"} onClick={() => setGroup("fav")}><span aria-hidden="true">★</span>{L("المفضلة", "Favourites")} <small>{favs.length}</small></button>
-                <button role="tab" aria-selected={group === "recent"} onClick={() => setGroup("recent")}><span aria-hidden="true">🕘</span>{L("شوهدت مؤخرًا", "Recent")} <small>{recent.length}</small></button>
-                {sources.filter((src) => src.type !== "xmltv").map((src) => (
-                  <button key={src.id} className="srcchip" role="tab" aria-selected={group === `src:${src.id}`} onClick={() => setGroup(`src:${src.id}`)} title={sourceCounts.get(src.id) ? undefined : s.emptySource}>
-                    <span aria-hidden="true">▤</span>{src.name} <small>{sourceCounts.get(src.id) ?? 0}</small>
-                  </button>
-                ))}
-              </div>
-            )}
-            {!hits && subGroups.length > 1 && (
-              <div className="chips sub" role="tablist" aria-label={L("المجموعات داخل التصنيف", "Groups in this category")}>
-                <button role="tab" aria-selected={sub === ""} onClick={() => setSub("")}>{L("كل المجموعات", "All groups")} <small>{subGroups.length}</small></button>
-                {subGroups.length <= 30 ? subGroups.map(([g, n]) => (
-                  <button key={g} role="tab" aria-selected={sub === g} onClick={() => setSub(g)}>{g} <small>{n}</small></button>
-                )) : (
-                  <select aria-label={L("المجموعة", "Group")} value={sub} onChange={(e) => setSub(e.target.value)}>
-                    <option value="">{L("اختر مجموعة…", "Choose a group…")}</option>
-                    {subGroups.map(([g, n]) => <option key={g} value={g}>{g} ({n})</option>)}
-                  </select>
-                )}
-              </div>
-            )}
-
             {visible.length === 0 && (
               <div className="empty" role="status">
                 <p>{emptyText}</p>

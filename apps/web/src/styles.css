@@ -492,3 +492,13 @@ html.tv-mode .chips button{min-height:56px;padding:10px 20px}
 /* Nothing over the picture until the viewer touches or points at it. */
 .player .fs{opacity:0;transition:opacity .2s}
 .player:hover .fs,.player:focus-within .fs{opacity:1}
+
+/* ---- Groups bar fixed under the screen (Dec 14): pick a group, the channels beside it change ---- */
+.groupbar{display:grid;gap:4px;min-width:0;flex-shrink:0}
+.groupbar .chips{position:static;margin:0;padding:6px 2px;background:none}
+.groupbar .chips.sub{padding-top:0}
+.groupbar:not(:has(.chips)){display:none}
+@media(max-width:639px),(max-width:999px) and (orientation:portrait){
+  .groupbar{position:sticky;top:calc(61px + 56.25vw);z-index:24;background:rgba(5,7,15,.94);padding:0 2px}
+  .stage.idle ~ * .groupbar,.stage.idle .groupbar{position:static}
+}
