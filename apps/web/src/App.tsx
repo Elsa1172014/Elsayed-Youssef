@@ -326,25 +326,13 @@ export function App() {
 
   const L = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const tabLabel = (x: Tab) => x === "hub" ? L("الترفيه", "Hub") : x === "web" ? L("بحث الويب", "Web search") : x === "youtube" ? "YouTube" : x === "news" ? L("الرياضة والأخبار", "Sports & news") : x === "live" ? L("مباشر", "Live") : s[x];
-  // One tap on YouTube plays at once: the last YouTube video, else the first YouTube channel in the list.
-  // With nothing to play yet, the YouTube panel comes into view with its link box ready.
+  // One tap on YouTube opens the real YouTube site itself (YouTube does not allow its site inside another page).
+  // A new tab keeps the receiver open behind it; where the browser blocks new tabs, YouTube opens in this one.
   const openYouTube = () => {
-    setTab("live");
-    setYtOpen(true);
-    const playing = !!yt || !!ytSel;
-    const last = ytRecent[0];
-    const firstChannel = ytChannels[0];
-    if (!playing && last) playYt(last);
-    else if (!playing && firstChannel) playChannel(firstChannel);
-    const started = playing || !!last || !!firstChannel;
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    window.setTimeout(() => {
-      const panel = document.querySelector<HTMLElement>(".yt-panel");
-      if (!panel) return;
-      if (!started) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      const target = panel.querySelector<HTMLElement>(started ? ".yt-tile" : ".yt-form input");
-      target?.focus({ preventScroll: started });
-    }, 60);
+    const url = "https://www.youtube.com/";
+    const w = window.open(url, "_blank");
+    if (w) { try { w.opener = null; } catch { /* ignore */ } }
+    else window.location.assign(url);
   };
   const go = (x: Tab) => {
     setMenu("");
