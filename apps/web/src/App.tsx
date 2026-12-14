@@ -596,7 +596,7 @@ export function App() {
         {tab === "manage" && <ManageView s={s} channels={channels} suggestions={suggestions} refresh={refresh} run={run} onAccountDeleted={signOut} />}
       </div>
 
-      {nilesat && <NilesatPanel lang={lang} onClose={() => setNilesat(false)} onDone={async (src) => { await refresh(); if (src) { setHits(null); setQuery(""); setGroup(`src:${src}`); } }} />}
+      {nilesat && <NilesatPanel lang={lang} favs={favs} onClose={() => setNilesat(false)} onCleanup={() => { setNilesat(false); setCleanup(true); }} onDone={async () => { await refresh(); setHits(null); setQuery(""); setGroup("arabic"); }} />}
       {cleanup && <CleanupPanel lang={lang} channels={channels} favs={favs} regionName={regionName} okIds={okIds} onClose={() => setCleanup(false)} onDone={refresh} />}
       <nav className="bottombar" aria-label={L("التنقل", "Navigation")}>
         {BOTTOM.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}

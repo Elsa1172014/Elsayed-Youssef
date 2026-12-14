@@ -15,8 +15,8 @@ export interface Channel {
   hidden: boolean;
 }
 export interface NilesatResult {
-  sourceId?: string; added: number; already: number; missing: number; total: number;
-  groups: { id: string; label: string; added: number; already: number; missing: string[] }[];
+  sourceId?: string; added: number; already: number; removed: number; missing: number; total: number;
+  groups: { id: string; label: string; added: number; already: number; removed: number; missing: string[] }[];
 }
 export interface Programme {
   title: string;
@@ -175,7 +175,7 @@ export const api = {
   deleteChannels: (ids: string[]) => call<{ deleted: number }>("/v1/me/channels/delete-many", json("POST", { ids })),
   reorderChannels: (ids: string[], start: number) => call<{ updated: number }>("/v1/me/channels/reorder", json("POST", { ids, start })),
   nilesat: () => call<{ groups: { id: string; label: string; count: number }[]; total: number }>("/v1/nilesat"),
-  importNilesat: (groups: string[]) => call<NilesatResult>("/v1/me/channels/import-nilesat", json("POST", { groups })),
+  importNilesat: (groups: string[], removeDuplicates: boolean, keepIds: string[]) => call<NilesatResult>("/v1/me/channels/import-nilesat", json("POST", { groups, removeDuplicates, keepIds })),
   /** `url` is the stream's own address; `proxy` is a signed same-origin relay for streams browsers cannot reach directly. */
   stream: async (id: string) => {
     const r = await call<{ url: string; proxy: string }>(`/v1/me/channels/${id}/stream`);

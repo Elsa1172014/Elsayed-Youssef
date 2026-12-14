@@ -688,31 +688,79 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
     const uid = uidOf(req);
     const b = body(req);
     const wanted = Array.isArray(b.groups) ? new Set((b.groups as unknown[]).filter((x): x is string => typeof x === "string")) : undefined;
+    const removeDupes = b.removeDuplicates === true;
+    const favourite = new Set(Array.isArray(b.keepIds) ? (b.keepIds as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 5000) : []);
     const entries = nilesatEntries().filter((e) => !wanted || wanted.has(e.group.id));
     if (!entries.length) return bad(reply, "groups must name at least one Nilesat group");
     const pairs = matchNilesat(entries, await store.catalogNameIndex());
     const best = new Map((await store.catalogBest(pairs.flatMap((p) => (p.match ? [p.match.id] : [])))).map((c) => [c.id, c]));
     const mine = await store.listChannels(uid);
-    const haveUrl = new Set(mine.map((c) => c.streamUrl));
-    const haveName = new Set(mine.map((c) => `${nameKey(c.name)}|${(c.country ?? "").toUpperCase()}`));
-    const has = (name: string, country?: string) => haveName.has(`${nameKey(name)}|${(country ?? "").toUpperCase()}`) || haveName.has(`${nameKey(name)}|`);
+    // The viewer's existing copies of each channel, by stream URL and by name key + country (blank country matches any).
+    const byUrl = new Map<string, typeof mine>();
+    const byName = new Map<string, typeof mine>();
+    const push = (m: Map<string, typeof mine>, k: string, c: (typeof mine)[number]) => m.set(k, [...(m.get(k) ?? []), c]);
+    for (const c of mine) { push(byUrl, c.streamUrl, c); push(byName, `${nameKey(c.name)}|${(c.country ?? "").toUpperCase()}`, c); }
+    const copiesOf = (names: string[], country: string | undefined, url?: string) => {
+      const found = new Map<string, (typeof mine)[number]>();
+      if (url) for (const c of byUrl.get(url) ?? []) found.set(c.id, c);
+      for (const n of names) {
+        const k = nameKey(n);
+        if (!k) continue;
+        for (const c of [...(byName.get(`${k}|${(country ?? "").toUpperCase()}`) ?? []), ...(byName.get(`${k}|`) ?? [])]) found.set(c.id, c);
+        if (!country) for (const [key, list] of byName) if (key.startsWith(`${k}|`)) for (const c of list) found.set(c.id, c);
+      }
+      return [...found.values()].sort((x, y) => x.sortOrder - y.sortOrder);
+    };
     const sourceId = await groupSource(uid, "النايل سات");
-    let order = await store.nextSortOrder(uid);
     const rows: Parameters<typeof store.addChannels>[0] = [];
-    const groups = new Map<string, { id: string; label: string; added: number; already: number; missing: string[] }>();
+    const ordered: string[] = []; // final order of the Nilesat block: existing ids and new rows' ids
+    const claimed = new Set<string>();
+    const toDelete: string[] = [];
+    const groups = new Map<string, { id: string; label: string; added: number; already: number; removed: number; missing: string[] }>();
+    const tmp = await store.nextSortOrder(uid);
     for (const { entry, match } of pairs) {
-      const g = groups.get(entry.group.id) ?? { id: entry.group.id, label: entry.group.label, added: 0, already: 0, missing: [] };
+      const g = groups.get(entry.group.id) ?? { id: entry.group.id, label: entry.group.label, added: 0, already: 0, removed: 0, missing: [] };
       groups.set(entry.group.id, g);
       const c = match ? best.get(match.id) : undefined;
+      const country = c?.country ?? entry.country;
+      const copies = copiesOf(c ? [entry.name, c.name] : [entry.name], country, c?.streamUrl).filter((x) => !claimed.has(x.id));
+      if (copies.length) {
+        // Keep a favourite copy, else the one that already plays the catalog's best stream, else the first; the rest are duplicates.
+        const keep = copies.find((x) => favourite.has(x.id)) ?? copies.find((x) => c && x.streamUrl === c.streamUrl) ?? copies[0]!;
+        claimed.add(keep.id);
+        ordered.push(keep.id);
+        g.already++;
+        if (removeDupes) for (const x of copies) if (x.id !== keep.id) { claimed.add(x.id); toDelete.push(x.id); g.removed++; }
+        continue;
+      }
       if (!c) { g.missing.push(entry.name); continue; }
-      const country = c.country ?? entry.country;
-      if (haveUrl.has(c.streamUrl) || has(c.name, country) || has(entry.name, country)) { g.already++; continue; }
-      haveUrl.add(c.streamUrl);
       g.added++;
       rows.push({
         userId: uid, sourceId, name: entry.name, streamUrl: c.streamUrl, logoUrl: c.logoUrl, group: `النايل سات · ${entry.group.label}`,
-        country, languages: c.languages, categories: [...new Set([entry.group.category, ...c.categories])], sortOrder: order++, hidden: false,
+        country, languages: entry.group.id === "world" ? c.languages : [...new Set(["ara", ...c.languages])],
+        categories: [...new Set([entry.group.category, ...c.categories])], sortOrder: tmp + rows.length, hidden: false,
       });
+      ordered.push(`new:${rows.length - 1}`);
+    }
+    await store.addChannels(rows);
+    if (toDelete.length) await store.deleteChannels(uid, toDelete);
+    // Put the whole Nilesat block at the top of the viewer's list, in group order (MBC first).
+    if (ordered.length) {
+      const after = await store.listChannels(uid);
+      const newIds = new Map(after.filter((x) => x.sourceId === sourceId && x.sortOrder >= tmp).map((x) => [x.sortOrder - tmp, x.id]));
+      const ids = ordered.map((o) => (o.startsWith("new:") ? newIds.get(Number(o.slice(4))) : o)).filter((x): x is string => !!x);
+      const inBlock = new Set(ids);
+      const top = after.reduce((m, x) => (inBlock.has(x.id) ? m : Math.min(m, x.sortOrder)), 0);
+      await store.reorderChannels(uid, ids, top - ids.length);
+    }
+    if (!rows.length && !(await store.countChannelsOfSource(uid, sourceId))) await store.deleteSource(uid, sourceId);
+    const list = [...groups.values()];
+    return reply.code(201).send({
+      sourceId: (await store.countChannelsOfSource(uid, sourceId)) ? sourceId : undefined, added: rows.length,
+      already: list.reduce((n, g) => n + g.already, 0), removed: toDelete.length, missing: list.reduce((n, g) => n + g.missing.length, 0),
+      total: entries.length, groups: list,
+    });
+  });
     }
     await store.addChannels(rows);
     if (!rows.length && !(await store.countChannelsOfSource(uid, sourceId))) await store.deleteSource(uid, sourceId);
