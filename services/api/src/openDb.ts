@@ -11,13 +11,20 @@ export function databaseUrl(env: Record<string, string | undefined> = process.en
   return keys.length ? env[keys[0]!] : undefined;
 }
 
+/** node-postgres already treats sslmode=prefer/require/verify-ca as verify-full and logs a warning on every cold start.
+ *  Spell out verify-full so the behaviour stays exactly the same and the warning stops. Libpq-compat URLs are left alone. */
+export function normalizeSslMode(url: string): string {
+  if (/[?&]uselibpqcompat=/i.test(url)) return url;
+  return url.replace(/([?&]sslmode=)(prefer|require|verify-ca)(?=&|$)/i, "$1verify-full");
+}
+
 /** DATABASE_URL -> Postgres via node-postgres; otherwise an in-memory PGlite (development only). */
 export async function openDb(env = process.env): Promise<Db> {
   let db: Db;
   const url = databaseUrl(env);
   if (url) {
     const { default: pg } = await import("pg");
-    db = new pg.Pool({ connectionString: url, max: Number(env.PG_POOL_MAX ?? 10), connectionTimeoutMillis: 10_000, idleTimeoutMillis: 10_000 }) as unknown as Db;
+    db = new pg.Pool({ connectionString: normalizeSslMode(url), max: Number(env.PG_POOL_MAX ?? 10), connectionTimeoutMillis: 10_000, idleTimeoutMillis: 10_000 }) as unknown as Db;
   } else {
     if (env.NODE_ENV === "production" || env.VERCEL) throw new Error("DATABASE_URL is required in production");
     const { PGlite } = await import("@electric-sql/pglite");

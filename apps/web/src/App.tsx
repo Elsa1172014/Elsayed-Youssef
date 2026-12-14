@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, persistToken, setBase, setOnUnauthorized, setToken, storedToken, type Channel, type NowNext, type Source, type Suggestion } from "./api";
 import { t, type Lang } from "./i18n";
 import { Player } from "./Player";
@@ -13,8 +13,17 @@ import { GROUP_ORDER, groupCounts, groupsOf, type GroupId } from "./groups";
 import { ChannelTools } from "./ChannelTools";
 import { LEGAL_PLAYLISTS, collapseDuplicates, exactDuplicates, subGroupOf } from "./organize";
 import { alternativesFor, clearRecent, loadFavs, loadRecent, pushRecent, saveFavs } from "./tools";
+import { applyLang, initialLang } from "./lang";
+import { ChannelCard, ChannelRow, Logo, Progress, Rail, progressOf, timeOf } from "./ChannelBrowser";
 
 type Tab = "live" | "hub" | "web" | "youtube" | "news" | "guide" | "catalog" | "premium" | "manage";
+type View = "grid" | "list";
+
+const GROUP_ICON: Record<string, string> = { all: "📺", arabic: "🌙", europe: "🏰", movies: "🎬", series: "🎞️", entertainment: "🎭", news: "📰", sports: "⚽", kids: "🧸", music: "🎵", documentary: "🌍", religious: "🕌", other: "✳️" };
+const TAB_ICON: Record<Tab, string> = { live: "📡", hub: "🎬", web: "🔎", youtube: "▶", news: "⚽", guide: "🗓", catalog: "🌐", premium: "💎", manage: "⚙" };
+const PRIMARY: Tab[] = ["live", "hub", "guide", "catalog", "news"];
+const MORE: Tab[] = ["web", "youtube", "premium", "manage"];
+const BOTTOM: Tab[] = ["live", "hub", "guide", "news"];
 
 // Packaged TV builds (Tizen/webOS) set VITE_API_BASE at build time; the web build uses the dev proxy / same origin.
 setBase((import.meta.env.VITE_API_BASE as string | undefined) ?? "");
@@ -26,7 +35,15 @@ export function App() {
     return !!t;
   });
   const [username, setUsername] = useState<string>("");
-  const [lang, setLang] = useState<Lang>("en");
+  const [lang, setLang] = useState<Lang>(initialLang);
+  useEffect(() => applyLang(lang), [lang]);
+  const [view, setView] = useState<View>(() => { try { return localStorage.getItem("receiver.view") === "list" ? "list" : "grid"; } catch { return "grid"; } });
+  useEffect(() => { try { localStorage.setItem("receiver.view", view); } catch { /* ignore */ } }, [view]);
+  const [menu, setMenu] = useState<"" | "more" | "user">("");
+  const [mini, setMini] = useState(false); // the player floats in a corner while the channel grid is scrolled
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const [clock, setClock] = useState(() => Date.now()); // refreshes the programme progress bars
+  useEffect(() => { const id = setInterval(() => setClock(Date.now()), 30_000); return () => clearInterval(id); }, []);
   const [tab, setTab] = useState<Tab>("live");
   const [channels, setChannels] = useState<Channel[]>([]);
   const [nowNext, setNowNext] = useState<NowNext>({});
@@ -276,131 +293,259 @@ export function App() {
     if (group.startsWith("src:") && sources.length > 0 && !sources.some((x) => `src:${x.id}` === group)) setGroup("all"); // the source was deleted
   }, [group, sources]);
 
+  // Mini player: once the stage scrolls out of view on a wide screen, the same player (not restarted) floats in a corner.
+  useEffect(() => {
+    const el = slotRef.current;
+    if (!el || tab !== "live" || !selected || typeof IntersectionObserver === "undefined") { setMini(false); return; }
+    const wide = window.matchMedia("(min-width: 1000px)");
+    const io = new IntersectionObserver(([e]) => setMini(!!e && wide.matches && e.intersectionRatio < 0.3), { threshold: [0, 0.3, 1] });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [tab, selected]);
+
   if (!signedIn) return <SignIn onDone={() => setSignedIn(true)} />;
 
-  const tabs: Tab[] = ["live", "hub", "web", "youtube", "news", "guide", "catalog", "premium", "manage"];
+  const L = (ar: string, en: string) => (lang === "ar" ? ar : en);
+  const tabLabel = (x: Tab) => x === "hub" ? L("الترفيه", "Hub") : x === "web" ? L("بحث الويب", "Web search") : x === "youtube" ? "YouTube" : x === "news" ? L("الرياضة والأخبار", "Sports & news") : x === "live" ? L("مباشر", "Live") : s[x];
+  const go = (x: Tab) => {
+    setMenu("");
+    if (x === "youtube") { window.open("https://www.youtube.com", "_blank", "noopener"); return; }
+    setTab(x);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const favLabel = (id: string) => (favs.includes(id) ? L("إزالة من المفضلة", "Remove from favourites") : L("أضف إلى المفضلة", "Add to favourites"));
+  const byId = (ids: string[]) => ids.map((id) => channels.find((c) => c.id === id && !c.hidden)).filter((c): c is Channel => !!c);
+  const favChannels = byId(favs).slice(0, 24);
+  const recentChannels = byId(recent).slice(0, 24);
+  const recChannels = byId(recs).slice(0, 24);
+  const nowSel = selected ? nowNext[selected.id] : undefined;
+  const emptyText = hits ? s.noResults : channels.length > 0 ? L("لا قنوات في هذا التصنيف.", "No channels in this category.") : !loaded ? s.loading : stats && stats.channels > 0 ? `${s.loading} (${stats.channels.toLocaleString()})` : stats ? `${s.savedZero} ${stats.catalog > 0 ? s.catalogReady.replace("{n}", stats.catalog.toLocaleString()) : s.noChannelsYet}` : s.noChannelsYet;
+  const onSearch = (q: string) => {
+    setQuery(q);
+    if (!q.trim()) return setHits(null);
+    void run(async () => setHits((await api.search(q)).map((h) => h.id)));
+  };
+
   return (
-    <div className="app" dir={lang === "ar" ? "rtl" : "ltr"} lang={lang}>
-      <header>
-        <h1>Smart Receiver</h1>
-        <nav>{tabs.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => (x === "youtube" ? window.open("https://www.youtube.com", "_blank", "noopener") : setTab(x))}>{x === "hub" ? (lang === "ar" ? "🎬 الترفيه" : "🎬 Hub") : x === "web" ? (lang === "ar" ? "🔎 بحث" : "🔎 Search") : x === "youtube" ? "▶ YouTube" : x === "news" ? "⚽ الرياضة والأخبار" : s[x]}</button>)}</nav>
-        <input
-          type="search"
-          name="channel-search"
-          autoComplete="off"
-          data-1p-ignore
-          data-lpignore="true"
-          aria-label={s.search}
-          placeholder={s.search}
-          value={query}
-          onChange={(e) => {
-            // Browser/password-manager autofill (e.g. the saved username) fills this box without the user focusing it;
-            // only typing counts as a search.
-            if (document.activeElement !== e.target) return;
-            const q = e.target.value;
-            setQuery(q);
-            if (!q.trim()) return setHits(null);
-            void run(async () => setHits((await api.search(q)).map((h) => h.id)));
-          }}
-        />
-        <button onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "English" : "العربية"}</button>
-        <button onClick={() => { void api.logout().catch(() => undefined).finally(signOut); }} title={username}>{s.signOut}{username ? ` (${username})` : ""}</button>
-      </header>
-      {msg && <p className="error" role="alert">{msg}</p>}
-      {tab === "live" && (
-        <div className="layout">
-          <section className="list">
-            <div className="hint">
-              <button onClick={() => setShowAudit((v) => !v)}>{showAudit ? "إخفاء تقرير الفحص" : "فحص التكرارات والروابط — دون حذف"}</button>
-              {showAudit && <div role="region" aria-label="تقرير تدقيق القنوات" style={{ padding: 12, border: "1px solid #777", marginTop: 8 }}>
-                <strong>تقرير جميع القنوات المحمّلة من المصادر المتاحة (قراءة فقط)</strong>
-                <p>إجمالي القنوات: {channels.length} · مجموعات روابط مكررة: {audit.sameUrl.length} · مجموعات أسماء مكررة: {audit.sameName.length} · روابط مفقودة أو غير معروفة: {audit.invalid.length}</p>
-                <p>حالة التشغيل غير مفحوصة: {channels.length}. لا يمكن اعتبار الرابط متعطلًا دون اختبار بث موثوق؛ لم تُرسل طلبات اختبار ولم تُعدّل أي قناة.</p>
-                <button onClick={downloadAudit}>تنزيل تقرير CSV بالتفاصيل</button>
-                <section aria-label="فحص تشغيل القنوات" style={{marginTop:14}}>
-                  <h3>حالة تشغيل القنوات من جميع المصادر</h3>
-                  <p>فحص قراءة فقط باستخدام تشخيص الخادم؛ قد لا يعكس بالضرورة التشغيل على التلفاز.</p>
-                  <button disabled={healthBusy || !channels.length} onClick={() => void checkChannelHealth()}>{healthBusy ? "جارٍ الفحص..." : "فحص جميع القنوات دون حذف"}</button>
-                  {healthBusy && <progress value={healthProgress} max={channels.length || 1} style={{width:"100%"}} />}
-                  <p>تم فحص {Object.keys(health).length} من {channels.length} قناة · تعمل: {Object.values(health).filter(x=>x.status==="تعمل").length} · فشل: {Object.values(health).filter(x=>x.status==="فشل").length} · غير مؤكدة: {Object.values(health).filter(x=>x.status==="غير مؤكدة").length}</p>
-                  <div style={{maxHeight:320,overflowY:"auto"}}>
-                    {channels.filter(c=>health[c.id] && health[c.id]?.status!=="تعمل").slice(0,200).map(c=><p key={c.id}><strong>{c.name}</strong> — {health[c.id]?.status} — {health[c.id]?.detail}</p>)}
-                  </div>
-                </section>
-                {audit.sameUrl.slice(0, 15).map((g, i) => <p key={"url"+i}>رابط مكرر ({g.length}): {g.map((c) => c.name).join("، ")}</p>)}
-                {audit.sameName.slice(0, 15).map((g, i) => <p key={"name"+i}>اسم مكرر ({g.length}): {g.map((c) => c.name).join("، ")}</p>)}
-              </div>}
+    <div className={`app tab-${tab}`} dir={lang === "ar" ? "rtl" : "ltr"} lang={lang}>
+      <header className="topbar">
+        <button className="brand" onClick={() => go("live")} aria-label="Smart Receiver">
+          <span className="brand-mark" aria-hidden="true"><span /></span>
+          <span className="brand-name">Smart Receiver</span>
+        </button>
+        <nav className="topnav" aria-label={L("الأقسام", "Sections")}>
+          {PRIMARY.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
+          <div className="menu-wrap">
+            <button aria-expanded={menu === "more"} aria-pressed={MORE.includes(tab)} onClick={() => setMenu(menu === "more" ? "" : "more")}>⋯ {L("المزيد", "More")}</button>
+            {menu === "more" && (
+              <div className="menu" role="menu">
+                {MORE.map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}{x === "youtube" ? " ↗" : ""}</button>)}
+              </div>
+            )}
+          </div>
+        </nav>
+        <label className="searchpill">
+          <span aria-hidden="true">⌕</span>
+          <input
+            type="search"
+            name="channel-search"
+            autoComplete="off"
+            data-1p-ignore
+            data-lpignore="true"
+            aria-label={s.search}
+            placeholder={s.search}
+            value={query}
+            onChange={(e) => {
+              // Browser/password-manager autofill (e.g. the saved username) fills this box without the user focusing it;
+              // only typing counts as a search.
+              if (document.activeElement !== e.target) return;
+              if (tab !== "live") setTab("live");
+              onSearch(e.target.value);
+            }}
+          />
+          {query && <button type="button" className="clear" aria-label={L("مسح البحث", "Clear search")} onClick={() => onSearch("")}>✕</button>}
+        </label>
+        <button className="ghost langbtn" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "EN" : "ع"}</button>
+        <div className="menu-wrap">
+          <button className="avatar" aria-expanded={menu === "user"} aria-label={L("الحساب", "Account")} title={username} onClick={() => setMenu(menu === "user" ? "" : "user")}>{(username || "?").slice(0, 1).toUpperCase()}</button>
+          {menu === "user" && (
+            <div className="menu end" role="menu">
+              {username && <p className="menu-who">{username}</p>}
+              <button role="menuitem" onClick={() => go("manage")}>⚙ {s.manage}</button>
+              <button role="menuitem" onClick={() => { setMenu(""); setLang(lang === "ar" ? "en" : "ar"); }}>🌐 {lang === "ar" ? "English" : "العربية"}</button>
+              <button role="menuitem" className="danger" onClick={() => { setMenu(""); void api.logout().catch(() => undefined).finally(signOut); }}>⎋ {s.signOut}</button>
             </div>
-            {recs.length > 0 && !hits && <p className="hint">{s.forYou}: {recs.map((id) => channels.find((c) => c.id === id)?.name).filter(Boolean).slice(0, 3).join(", ")}</p>}
-            {visible.length === 0 && <p className="hint" role="status">{hits ? s.noResults : channels.length > 0 ? "" : !loaded ? s.loading : stats && stats.channels > 0 ? `${s.loading} (${stats.channels.toLocaleString()})` : stats ? `${s.savedZero} ${stats.catalog > 0 ? s.catalogReady.replace("{n}", stats.catalog.toLocaleString()) : s.noChannelsYet}` : s.noChannelsYet}</p>}
-            {!hits && (
-              <div className="groups" role="tablist" aria-label="Groups">
-                {GROUP_ORDER.filter((g) => g === "all" || counts[g] > 0).map((g) => (
-                  <button key={g} role="tab" aria-selected={group === g} aria-pressed={group === g} onClick={() => { setGroup(g); }}>
-                    {s[`g_${g}` as keyof typeof s]} <small>{counts[g]}</small>
-                  </button>
-                ))}
-                <button role="tab" aria-selected={group === "fav"} aria-pressed={group === "fav"} onClick={() => setGroup("fav")}>★ {lang === "ar" ? "المفضلة" : "Favourites"} <small>{favs.length}</small></button>
-                <button role="tab" aria-selected={group === "recent"} aria-pressed={group === "recent"} onClick={() => setGroup("recent")}>🕘 {lang === "ar" ? "شوهدت مؤخرًا" : "Recent"} <small>{recent.length}</small></button>
-                {group === "recent" && recent.length > 0 && <button onClick={() => { clearRecent(); setRecent([]); }}>{lang === "ar" ? "مسح السجل" : "Clear"}</button>}
-                {sources.filter((src) => src.type !== "xmltv").map((src) => (
-                  <button key={src.id} className="srcchip" role="tab" aria-selected={group === `src:${src.id}`} aria-pressed={group === `src:${src.id}`} onClick={() => { setGroup(`src:${src.id}`); }} title={sourceCounts.get(src.id) ? undefined : s.emptySource}>
-                    ▤ {src.name} <small>{sourceCounts.get(src.id) ?? 0}</small>
-                  </button>
-                ))}
-                {countries.length > 1 && (
+          )}
+        </div>
+      </header>
+      {menu && <div className="menu-backdrop" onClick={() => setMenu("")} aria-hidden="true" />}
+      {msg && <p className="error banner" role="alert">{msg}<button className="ghost" aria-label={L("إغلاق", "Close")} onClick={() => setMsg("")}>✕</button></p>}
+
+      {tab === "live" && (
+        <div className="live">
+          <section className={`stage${selected ? "" : " idle"}`} aria-label={L("المشغّل", "Player")}>
+            <div className="stage-slot" ref={slotRef}>
+              <div className={`stage-player${mini && selected ? " mini" : ""}`}>
+                {selected ? (
+                  <>
+                    <Player key={`${selected.id}:${playNonce}`} onFailed={() => setFailed(true)} onPlaying={() => { setFailed(false); setRecent(pushRecent(selected.id)); }} relayLabel={s.viaRelay} relayTip={s.viaRelayTip} playLabel={s.playBtn} fixedLabel={s.aiFixed} channelId={selected.id} onWatched={(sec) => void api.watch(selected.id, sec).catch(() => undefined)} />
+                    {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
+                    {mini && <div className="mini-bar"><span dir="auto">{selected.name}</span><button className="ghost" aria-label={L("العودة إلى المشغّل", "Back to player")} onClick={() => slotRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}>⤢</button></div>}
+                  </>
+                ) : (
+                  <div className="stage-empty">
+                    <div className="stage-orb" aria-hidden="true" />
+                    <h2>{L("ماذا تشاهد الليلة؟", "What are you watching tonight?")}</h2>
+                    <p>{s.pick}</p>
+                    {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
+                  </div>
+                )}
+              </div>
+            </div>
+            <aside className="stage-info">
+              {selected ? (
+                <>
+                  <div className="now-head">
+                    <Logo channel={selected} size="lg" />
+                    <div>
+                      <span className="live-badge"><i />{L("مباشر", "LIVE")}{position ? ` · ${position}` : ""}</span>
+                      <h2 dir="auto">{selected.name}</h2>
+                      {selected.group && <small dir="auto">{selected.group}</small>}
+                    </div>
+                  </div>
+                  <div className="epg-card">
+                    <div className="epg-now">
+                      <small>{s.now}{nowSel?.now ? ` · ${timeOf(nowSel.now.start, lang)} – ${timeOf(nowSel.now.stop, lang)}` : ""}</small>
+                      <strong dir="auto">{nowSel?.now?.title ?? L("لا يتوفر دليل لهذه القناة", "No guide for this channel")}</strong>
+                      <Progress value={progressOf(nowSel?.now, clock)} />
+                    </div>
+                    {nowSel?.next && <div className="epg-next"><small>{s.next} · {timeOf(nowSel.next.start, lang)}</small><span dir="auto">{nowSel.next.title}</span></div>}
+                  </div>
+                  <ChannelTools lang={lang} channel={selected} position={position} total={visible.length} isFav={favs.includes(selected.id)} alternatives={alternatives} failed={failed} onPrev={() => zap(-1)} onNext={() => zap(1)} onToggleFav={() => toggleFav(selected.id)} onReload={() => playChannel(selected)} onPlay={playChannel} />
+                  <div className="stage-ai"><span>{L("مساعد التشغيل الذكي", "Smart playback assistant")}</span><AiButton s={s} lang={lang} channel={selected} channels={channels} onPick={(x) => playChannel(x)} onPlayed={playChannel} onNavigate={setTab} /></div>
+                </>
+              ) : (
+                <div className="stage-tips">
+                  <h3>{L("تحكّم كالتلفاز", "Control it like a TV")}</h3>
+                  <ul>
+                    <li><kbd>↑</kbd><kbd>↓</kbd> {L("تقليب القنوات", "Zap channels")}</li>
+                    <li><kbd>0–9</kbd> {L("اكتب رقم القناة", "Type a channel number")}</li>
+                    <li><kbd>F</kbd> {L("المفضلة", "Favourite")} · <kbd>R</kbd> {L("إعادة التشغيل", "Reload")}</li>
+                  </ul>
+                  {stats && <p className="stage-stats"><b>{channels.filter((c) => !c.hidden).length.toLocaleString()}</b> {L("قناة في قائمتك", "channels in your list")}</p>}
+                </div>
+              )}
+            </aside>
+          </section>
+
+          {!hits && (
+            <div className="rails">
+              <Rail title={`★ ${L("المفضلة", "Favourites")}`} channels={favChannels} activeId={selected?.id} onPlay={playChannel} />
+              <Rail title={`🕘 ${L("تابع المشاهدة", "Continue watching")}`} channels={recentChannels} activeId={selected?.id} onPlay={playChannel} action={<button className="ghost small" onClick={() => { clearRecent(); setRecent([]); }}>{L("مسح", "Clear")}</button>} />
+              <Rail title={`✦ ${s.forYou}`} channels={recChannels} activeId={selected?.id} onPlay={playChannel} />
+            </div>
+          )}
+
+          <section className="browser" aria-label={L("القنوات", "Channels")}>
+            <div className="browser-bar">
+              <h2>{hits ? L(`نتائج البحث (${visible.length})`, `Search results (${visible.length})`) : L("القنوات", "Channels")} {!hits && <small>{visible.length.toLocaleString()}</small>}</h2>
+              <div className="browser-opts">
+                <label className="switch"><input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} /> <span>{L("إخفاء المكررات", "Hide duplicates")}{dedupe && hiddenDupes > 0 ? ` (${hiddenDupes})` : ""}</span></label>
+                {countries.length > 1 && !hits && (
                   <select aria-label={s.country} value={country} onChange={(e) => setCountry(e.target.value)}>
                     <option value="">{s.allCountries}</option>
                     {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.count})</option>)}
                   </select>
                 )}
+                <div className="seg" role="group" aria-label={L("طريقة العرض", "View")}>
+                  <button aria-pressed={view === "grid"} onClick={() => setView("grid")} title={L("بطاقات", "Cards")}>▦</button>
+                  <button aria-pressed={view === "list"} onClick={() => setView("list")} title={L("قائمة", "List")}>☰</button>
+                </div>
+              </div>
+            </div>
+            {!hits && (
+              <div className="chips" role="tablist" aria-label={L("التصنيفات", "Categories")}>
+                {GROUP_ORDER.filter((g) => g === "all" || counts[g] > 0).map((g) => (
+                  <button key={g} role="tab" aria-selected={group === g} onClick={() => setGroup(g)}>
+                    <span aria-hidden="true">{GROUP_ICON[g]}</span>{s[`g_${g}` as keyof typeof s]} <small>{counts[g]}</small>
+                  </button>
+                ))}
+                <button role="tab" aria-selected={group === "fav"} onClick={() => setGroup("fav")}><span aria-hidden="true">★</span>{L("المفضلة", "Favourites")} <small>{favs.length}</small></button>
+                <button role="tab" aria-selected={group === "recent"} onClick={() => setGroup("recent")}><span aria-hidden="true">🕘</span>{L("شوهدت مؤخرًا", "Recent")} <small>{recent.length}</small></button>
+                {sources.filter((src) => src.type !== "xmltv").map((src) => (
+                  <button key={src.id} className="srcchip" role="tab" aria-selected={group === `src:${src.id}`} onClick={() => setGroup(`src:${src.id}`)} title={sourceCounts.get(src.id) ? undefined : s.emptySource}>
+                    <span aria-hidden="true">▤</span>{src.name} <small>{sourceCounts.get(src.id) ?? 0}</small>
+                  </button>
+                ))}
               </div>
             )}
             {!hits && subGroups.length > 1 && (
-              <div className="groups subgroups" role="tablist" aria-label="المجموعات داخل النشاط">
-                <button role="tab" aria-selected={sub === ""} aria-pressed={sub === ""} onClick={() => setSub("")}>{lang === "ar" ? "كل المجموعات" : "All groups"} <small>{subGroups.length}</small></button>
+              <div className="chips sub" role="tablist" aria-label={L("المجموعات داخل التصنيف", "Groups in this category")}>
+                <button role="tab" aria-selected={sub === ""} onClick={() => setSub("")}>{L("كل المجموعات", "All groups")} <small>{subGroups.length}</small></button>
                 {subGroups.length <= 30 ? subGroups.map(([g, n]) => (
-                  <button key={g} role="tab" aria-selected={sub === g} aria-pressed={sub === g} onClick={() => setSub(g)}>{g} <small>{n}</small></button>
+                  <button key={g} role="tab" aria-selected={sub === g} onClick={() => setSub(g)}>{g} <small>{n}</small></button>
                 )) : (
-                  <select aria-label="المجموعة" value={sub} onChange={(e) => setSub(e.target.value)}>
-                    <option value="">{lang === "ar" ? "اختر مجموعة…" : "Choose a group…"}</option>
+                  <select aria-label={L("المجموعة", "Group")} value={sub} onChange={(e) => setSub(e.target.value)}>
+                    <option value="">{L("اختر مجموعة…", "Choose a group…")}</option>
                     {subGroups.map(([g, n]) => <option key={g} value={g}>{g} ({n})</option>)}
                   </select>
                 )}
               </div>
             )}
-            <div className="bulkbar">
-              <label><input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} /> {lang === "ar" ? "إخفاء المكررات" : "Hide duplicates"}{dedupe && hiddenDupes > 0 ? ` (${hiddenDupes})` : ""}</label>
-              {exact.length > 0 && <button type="button" disabled={!!bulkBusy} onClick={deleteExact}>🗑 {lang === "ar" ? `حذف النسخ المتطابقة نهائيًا (${exact.length})` : `Delete exact copies (${exact.length})`}</button>}
-              <button type="button" className="primary" disabled={!!bulkBusy} onClick={addAllLegal}>＋ {lang === "ar" ? "إضافة كل القنوات المجانية القانونية" : "Add all free legal channels"}</button>
-              {bulkBusy && <span className="hint" role="status">{bulkBusy}</span>}
-            </div>
-            <ul>
-              {visible.slice(0, limit).map((c, i) => (
-                <li key={c.id} className={selected?.id === c.id ? "active" : ""}>
-                  <div className="rowwrap">
-                    <span className="chnum">{i + 1}</span>
-                    <button className="row" onClick={() => playChannel(c)}>
-                      <strong>{favs.includes(c.id) ? "★ " : ""}{c.name}</strong>
-                      <small>{nowNext[c.id]?.now ? (nowNext[c.id]!.now as { title: string }).title : c.group ?? ""}</small>
-                    </button>
-                    <AiButton s={s} lang={lang} channel={c} channels={channels} onPick={(x) => playChannel(x)} onPlayed={playChannel} onNavigate={setTab} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {visible.length > limit && <button className="more" onClick={() => setLimit((n) => n + 300)}>{s.showMore} ({visible.length - limit})</button>}
-          </section>
-          <section className="main">
-            {selected ? (
-              <>
-                <Player key={`${selected.id}:${playNonce}`} onFailed={() => setFailed(true)} onPlaying={() => { setFailed(false); setRecent(pushRecent(selected.id)); }} relayLabel={s.viaRelay} relayTip={s.viaRelayTip} playLabel={s.playBtn} fixedLabel={s.aiFixed} channelId={selected.id} onWatched={(sec) => void api.watch(selected.id, sec).catch(() => undefined)} />
-                {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
-                <ChannelTools lang={lang} channel={selected} position={position} total={visible.length} isFav={favs.includes(selected.id)} alternatives={alternatives} failed={failed} onPrev={() => zap(-1)} onNext={() => zap(1)} onToggleFav={() => toggleFav(selected.id)} onReload={() => playChannel(selected)} onPlay={playChannel} />
-                <h2>{selected.name}</h2>
-                <p>{s.now}: {nowNext[selected.id]?.now?.title ?? "—"} · {s.next}: {nowNext[selected.id]?.next?.title ?? "—"}</p>
-              </>
-            ) : <p>{s.pick}</p>}
+
+            {visible.length === 0 && (
+              <div className="empty" role="status">
+                <p>{emptyText}</p>
+                {loaded && channels.length === 0 && <button className="primary" disabled={!!bulkBusy} onClick={addAllLegal}>＋ {L("أضف كل القنوات المجانية القانونية", "Add all free legal channels")}</button>}
+              </div>
+            )}
+
+            {visible.length > 0 && (view === "grid" ? (
+              <ul className="ch-grid">
+                {visible.slice(0, limit).map((c, i) => (
+                  <ChannelCard key={c.id} channel={c} index={i + 1} active={selected?.id === c.id} fav={favs.includes(c.id)} now={nowNext[c.id]?.now} favLabel={favLabel(c.id)} onPlay={() => playChannel(c)} onFav={() => toggleFav(c.id)}
+                    extra={<AiButton s={s} lang={lang} channel={c} channels={channels} onPick={(x) => playChannel(x)} onPlayed={playChannel} onNavigate={setTab} />} />
+                ))}
+              </ul>
+            ) : (
+              <ul className="ch-list">
+                {visible.slice(0, limit).map((c, i) => (
+                  <ChannelRow key={c.id} channel={c} index={i + 1} active={selected?.id === c.id} fav={favs.includes(c.id)} now={nowNext[c.id]?.now} favLabel={favLabel(c.id)} onPlay={() => playChannel(c)} onFav={() => toggleFav(c.id)}
+                    extra={<AiButton s={s} lang={lang} channel={c} channels={channels} onPick={(x) => playChannel(x)} onPlayed={playChannel} onNavigate={setTab} />} />
+                ))}
+              </ul>
+            ))}
+            {visible.length > limit && <button className="more" onClick={() => setLimit((n) => n + 300)}>{s.showMore} ({(visible.length - limit).toLocaleString()})</button>}
+
+            <details className="drawer">
+              <summary>🛠 {L("أدوات الصيانة والتنظيف", "Maintenance tools")}</summary>
+              <div className="drawer-body">
+                <div className="bulkbar">
+                  {exact.length > 0 && <button type="button" disabled={!!bulkBusy} onClick={deleteExact}>🗑 {L(`حذف النسخ المتطابقة نهائيًا (${exact.length})`, `Delete exact copies (${exact.length})`)}</button>}
+                  <button type="button" className="primary" disabled={!!bulkBusy} onClick={addAllLegal}>＋ {L("إضافة كل القنوات المجانية القانونية", "Add all free legal channels")}</button>
+                  {bulkBusy && <span className="hint" role="status">{bulkBusy}</span>}
+                </div>
+                <button onClick={() => setShowAudit((v) => !v)}>{showAudit ? "إخفاء تقرير الفحص" : "فحص التكرارات والروابط — دون حذف"}</button>
+                {showAudit && <div role="region" aria-label="تقرير تدقيق القنوات" className="audit">
+                  <strong>تقرير جميع القنوات المحمّلة من المصادر المتاحة (قراءة فقط)</strong>
+                  <p>إجمالي القنوات: {channels.length} · مجموعات روابط مكررة: {audit.sameUrl.length} · مجموعات أسماء مكررة: {audit.sameName.length} · روابط مفقودة أو غير معروفة: {audit.invalid.length}</p>
+                  <p>حالة التشغيل غير مفحوصة: {channels.length}. لا يمكن اعتبار الرابط متعطلًا دون اختبار بث موثوق؛ لم تُرسل طلبات اختبار ولم تُعدّل أي قناة.</p>
+                  <button onClick={downloadAudit}>تنزيل تقرير CSV بالتفاصيل</button>
+                  <section aria-label="فحص تشغيل القنوات" className="audit-health">
+                    <h3>حالة تشغيل القنوات من جميع المصادر</h3>
+                    <p>فحص قراءة فقط باستخدام تشخيص الخادم؛ قد لا يعكس بالضرورة التشغيل على التلفاز.</p>
+                    <button disabled={healthBusy || !channels.length} onClick={() => void checkChannelHealth()}>{healthBusy ? "جارٍ الفحص..." : "فحص جميع القنوات دون حذف"}</button>
+                    {healthBusy && <progress value={healthProgress} max={channels.length || 1} />}
+                    <p>تم فحص {Object.keys(health).length} من {channels.length} قناة · تعمل: {Object.values(health).filter(x=>x.status==="تعمل").length} · فشل: {Object.values(health).filter(x=>x.status==="فشل").length} · غير مؤكدة: {Object.values(health).filter(x=>x.status==="غير مؤكدة").length}</p>
+                    <div className="audit-list">
+                      {channels.filter(c=>health[c.id] && health[c.id]?.status!=="تعمل").slice(0,200).map(c=><p key={c.id}><strong>{c.name}</strong> — {health[c.id]?.status} — {health[c.id]?.detail}</p>)}
+                    </div>
+                  </section>
+                  {audit.sameUrl.slice(0, 15).map((g, i) => <p key={"url"+i}>رابط مكرر ({g.length}): {g.map((c) => c.name).join("، ")}</p>)}
+                  {audit.sameName.slice(0, 15).map((g, i) => <p key={"name"+i}>اسم مكرر ({g.length}): {g.map((c) => c.name).join("، ")}</p>)}
+                </div>}
+              </div>
+            </details>
           </section>
         </div>
       )}
@@ -413,6 +558,16 @@ export function App() {
         {tab === "premium" && <PremiumView s={s} lang={lang} channels={channels} refresh={refresh} run={run} onPlay={(c) => { playChannel(c); setTab("live"); }} />}
         {tab === "manage" && <ManageView s={s} channels={channels} suggestions={suggestions} refresh={refresh} run={run} onAccountDeleted={signOut} />}
       </div>
+
+      <nav className="bottombar" aria-label={L("التنقل", "Navigation")}>
+        {BOTTOM.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}
+        <button aria-pressed={MORE.includes(tab) || tab === "catalog"} onClick={() => setMenu(menu === "more" ? "" : "more")}><span aria-hidden="true">⋯</span><small>{L("المزيد", "More")}</small></button>
+      </nav>
+      {menu === "more" && (
+        <div className="sheet" role="menu">
+          {[...MORE, "catalog" as Tab].map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
+        </div>
+      )}
     </div>
   );
 }

@@ -537,15 +537,23 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
   const programmesFor = async (uid: string, epgChannelId: string, from: string, to: string) =>
     mergeProgrammes(await store.listProgrammes(uid, epgChannelId, from, to));
 
+  /** Guide data for many channels with ONE database query (was one query per channel, which timed out at 60 s). */
+  const programmesForChannels = async (uid: string, channels: { id: string; epgChannelId?: string }[], from: string, to: string) => {
+    const byEpg = await store.listProgrammesMany(uid, channels.map((c) => c.epgChannelId ?? ""), from, to);
+    const out = new Map<string, ReturnType<typeof mergeProgrammes>>();
+    for (const c of channels) if (c.epgChannelId) out.set(c.id, mergeProgrammes(byEpg.get(c.epgChannelId) ?? []));
+    return out;
+  };
+
   app.get("/v1/epg/now-next", async (req, reply) => {
     const uid = uidOf(req);
     const t = now().toISOString();
     const far = new Date(now().getTime() + 24 * 3600_000).toISOString();
     const result: Record<string, { now?: unknown; next?: unknown }> = {};
-    for (const c of await store.listChannels(uid)) {
-      if (!c.epgChannelId) continue;
-      const list = await programmesFor(uid, c.epgChannelId, t, far);
-      result[c.id] = { now: list.find((p) => p.start <= t && p.stop > t), next: list.find((p) => p.start > t) };
+    const withGuide = (await store.listChannels(uid)).filter((c) => c.epgChannelId);
+    for (const [id, list] of await programmesForChannels(uid, withGuide, t, far)) {
+      if (!list.length) continue;
+      result[id] = { now: list.find((p) => p.start <= t && p.stop > t), next: list.find((p) => p.start > t) };
     }
     return reply.send(result);
   });
@@ -560,9 +568,8 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
     }
     const uid = uidOf(req);
     const out: Record<string, unknown[]> = {};
-    for (const c of await store.listChannels(uid)) {
-      if (c.epgChannelId && !c.hidden) out[c.id] = await programmesFor(uid, c.epgChannelId, from.toISOString(), to.toISOString());
-    }
+    const withGuide = (await store.listChannels(uid)).filter((c) => c.epgChannelId && !c.hidden);
+    for (const [id, list] of await programmesForChannels(uid, withGuide, from.toISOString(), to.toISOString())) out[id] = list;
     return out;
   });
 

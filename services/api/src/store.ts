@@ -226,6 +226,28 @@ export class Store {
     }));
   }
 
+  /** Programmes for many guide channels in one query (the per-channel loop timed out for large lists). */
+  async listProgrammesMany(userId: string, epgChannelIds: string[], fromIso: string, toIso: string): Promise<Map<string, SourcedProgramme[]>> {
+    const out = new Map<string, SourcedProgramme[]>();
+    const ids = [...new Set(epgChannelIds.filter(Boolean))];
+    if (!ids.length) return out;
+    const rows = (await this.db.query(
+      "SELECT * FROM programmes WHERE user_id=$1 AND epg_channel_id = ANY($2::text[]) AND end_utc>$3 AND start_utc<$4 ORDER BY epg_channel_id, start_utc",
+      [userId, ids, fromIso, toIso],
+    )).rows;
+    for (const r of rows) {
+      const id = r.epg_channel_id as string;
+      const list = out.get(id) ?? [];
+      list.push({
+        channelId: id, start: iso(r.start_utc)!, stop: iso(r.end_utc)!, title: r.title as string,
+        description: opt(r.description as string | null), category: opt(r.category as string | null), lang: opt(r.lang as string | null),
+        priority: r.priority as number,
+      });
+      out.set(id, list);
+    }
+    return out;
+  }
+
   // ---- watch history ----
   async addWatchEvent(userId: string, e: WatchEvent) {
     await this.db.query("INSERT INTO watch_events (user_id,channel_id,seconds) VALUES ($1,$2,$3)", [userId, e.channelId, Math.round(e.seconds)]);

@@ -3,6 +3,7 @@ import { ArchiveClient, SportsDbClient, TmdbClient, type Fetch } from "./clients
 import type { Hub } from "./routes";
 import { HubStore } from "./store";
 import { McpStore } from "../mcp/store";
+import { normalizeSslMode } from "../openDb";
 
 export { registerHub, type Hub } from "./routes";
 export { runHubCron, syncArchive, syncSports, syncTmdb, DEFAULT_LEAGUES } from "./jobs";
@@ -25,7 +26,7 @@ export async function hubFromEnv(env: Record<string, string | undefined> = proce
     if (!urls.length) return undefined;
     const { default: pg } = await import("pg");
     for (const url of urls) {
-      const pool = new pg.Pool({ connectionString: url, max: Number(env.HUB_POOL_MAX ?? 2), connectionTimeoutMillis: 8_000, idleTimeoutMillis: 10_000, ssl: /sslmode=disable/.test(url) ? undefined : { rejectUnauthorized: false } });
+      const pool = new pg.Pool({ connectionString: normalizeSslMode(url), max: Number(env.HUB_POOL_MAX ?? 2), connectionTimeoutMillis: 8_000, idleTimeoutMillis: 10_000, ssl: /sslmode=disable/.test(url) ? undefined : { rejectUnauthorized: false } });
       try {
         await pool.query("SELECT 1 FROM hub.job_runs LIMIT 1");
         db = pool as unknown as Db;
