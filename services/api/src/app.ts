@@ -761,12 +761,6 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
       total: entries.length, groups: list,
     });
   });
-    }
-    await store.addChannels(rows);
-    if (!rows.length && !(await store.countChannelsOfSource(uid, sourceId))) await store.deleteSource(uid, sourceId);
-    const list = [...groups.values()];
-    return reply.code(201).send({ sourceId: rows.length ? sourceId : undefined, added: rows.length, already: list.reduce((n, g) => n + g.already, 0), missing: list.reduce((n, g) => n + g.missing.length, 0), total: entries.length, groups: list });
-  });
 
   app.post("/v1/catalog/:id/add", async (req, reply) => {
     const uid = uidOf(req);
