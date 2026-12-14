@@ -152,6 +152,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
 
+export interface YtVideo { id: string; title: string; channel: string; duration: string; views: string; published: string; live: boolean }
+export interface YtFeed { categories: { id: string; label: string }[]; category: string; via: string; videos: YtVideo[] }
+
 export const api = {
   register: (username: string, password: string) => call<{ token: string }>("/v1/auth/register", json("POST", { username, password })),
   login: (username: string, password: string) => call<{ token: string }>("/v1/auth/login", json("POST", { username, password })),
@@ -174,6 +177,8 @@ export const api = {
   deleteChannel: (id: string) => call<void>(`/v1/me/channels/${id}`, json("DELETE")),
   deleteChannels: (ids: string[]) => call<{ deleted: number }>("/v1/me/channels/delete-many", json("POST", { ids })),
   reorderChannels: (ids: string[], start: number) => call<{ updated: number }>("/v1/me/channels/reorder", json("POST", { ids, start })),
+  ytFeed: (cat: string) => call<YtFeed>(`/v1/youtube/feed?cat=${encodeURIComponent(cat)}`),
+  ytSearch: (q: string) => call<{ query: string; videos: YtVideo[] }>(`/v1/youtube/search?q=${encodeURIComponent(q)}`),
   nilesat: () => call<{ groups: { id: string; label: string; count: number }[]; total: number }>("/v1/nilesat"),
   importNilesat: (groups: string[], removeDuplicates: boolean, keepIds: string[]) => call<NilesatResult>("/v1/me/channels/import-nilesat", json("POST", { groups, removeDuplicates, keepIds })),
   /** `url` is the stream's own address; `proxy` is a signed same-origin relay for streams browsers cannot reach directly. */

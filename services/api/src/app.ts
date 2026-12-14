@@ -17,6 +17,7 @@ import { diagnoseStream } from "./diagnose";
 import { randomProxyKey, relay, signProxyUrl, verifyProxyQuery } from "./hlsProxy";
 import type { SourceType, Store, UserChannel, UserSource } from "./store";
 import { matchNilesat, nameKey, nilesatEntries, NILESAT_GROUPS } from "./nilesat";
+import { categoryFeed, searchYouTube, YT_CATEGORIES } from "./youtube";
 
 const SOURCE_TYPES: SourceType[] = ["m3u_url", "m3u_file", "xtream", "xmltv", "tuner"];
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -81,7 +82,7 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
 
   app.get("/healthz", async () => ({ ok: true }));
 
-  const PUBLIC = new Set(["/healthz", "/v1/proxy", "/v1/auth/register", "/v1/auth/login"]);
+  const PUBLIC = new Set(["/healthz", "/v1/proxy", "/v1/auth/register", "/v1/auth/login", "/v1/youtube/feed"]);
   app.addHook("preHandler", async (req, reply) => {
     if (PUBLIC.has(req.url.split("?")[0]!)) return;
     const uid = await authenticate(req);
@@ -683,6 +684,19 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
 
   // ---- Nilesat: every free-to-air channel at 7°W that the free catalog has a public stream for, grouped and in order ----
   app.get("/v1/nilesat", async () => ({ groups: NILESAT_GROUPS.map((g) => ({ id: g.id, label: g.label, count: g.lines.length })), total: NILESAT_GROUPS.reduce((n, g) => n + g.lines.length, 0) }));
+
+  // YouTube beside the fixed screen: categories of videos (public YouTube data only, no account needed), and search.
+  app.get("/v1/youtube/feed", async (req) => {
+    const q = (req.query ?? {}) as Record<string, unknown>;
+    const cat = YT_CATEGORIES.find((c) => c.id === q.cat) ?? YT_CATEGORIES[0]!;
+    const { videos, via } = await categoryFeed(cat);
+    return { categories: YT_CATEGORIES.map((c) => ({ id: c.id, label: c.label })), category: cat.id, via, videos };
+  });
+  app.get("/v1/youtube/search", async (req, reply) => {
+    const q = String(((req.query ?? {}) as Record<string, unknown>).q ?? "").trim();
+    if (!q) return reply.code(400).send({ error: "q required" });
+    return { query: q.slice(0, 120), videos: await searchYouTube(q) };
+  });
 
   app.post("/v1/me/channels/import-nilesat", async (req, reply) => {
     const uid = uidOf(req);
