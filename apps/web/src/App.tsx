@@ -3,6 +3,7 @@ import { api, persistToken, setBase, setOnUnauthorized, setToken, storedToken, t
 import { t, type Lang } from "./i18n";
 import { Player } from "./Player";
 import { YouTubePanel, YtFrame } from "./YouTube";
+import { NilesatPanel } from "./NilesatPanel";
 import { forgetYtRecent, loadYtRecent, parseYouTube, pushYtRecent, ytKey, ytTitle, type YtItem } from "./youtube";
 import { SportsView } from "./SportsView";
 import { SportsNewsView } from "./SportsNewsView";
@@ -61,6 +62,7 @@ export function App() {
   const [bulkBusy, setBulkBusy] = useState("");
   // YouTube: a pasted link or a recent play shows in the same fixed stage; picking a channel ends it.
   const [yt, setYt] = useState<YtItem | null>(null);
+  const [nilesat, setNilesat] = useState(false);
   const [ytOpen, setYtOpen] = useState(false);
   const [ytRecent, setYtRecent] = useState<YtItem[]>(loadYtRecent);
   const playChannel = useCallback((c: Channel) => { setYt(null); setSelected(c); setFailed(false); setPlayNonce((n) => n + 1); }, []);
@@ -489,6 +491,7 @@ export function App() {
                     {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.count})</option>)}
                   </select>
                 )}
+                <button className="cleanup-btn nile" onClick={() => setNilesat(true)}>📡 {L("قنوات النايل سات", "Nilesat channels")}</button>
                 <button className="cleanup-btn" onClick={() => setCleanup(true)} disabled={!channels.length}>🧹 {L("حذف المكررات والترتيب", "Duplicates & order")}{exact.length ? <small>{exact.length.toLocaleString()}</small> : null}</button>
                 <div className="seg" role="group" aria-label={L("طريقة العرض", "View")}>
                   <button aria-pressed={view === "grid"} onClick={() => setView("grid")} title={L("بطاقات", "Cards")}>▦</button>
@@ -593,6 +596,7 @@ export function App() {
         {tab === "manage" && <ManageView s={s} channels={channels} suggestions={suggestions} refresh={refresh} run={run} onAccountDeleted={signOut} />}
       </div>
 
+      {nilesat && <NilesatPanel lang={lang} onClose={() => setNilesat(false)} onDone={async (src) => { await refresh(); if (src) { setHits(null); setQuery(""); setGroup(`src:${src}`); } }} />}
       {cleanup && <CleanupPanel lang={lang} channels={channels} favs={favs} regionName={regionName} okIds={okIds} onClose={() => setCleanup(false)} onDone={refresh} />}
       <nav className="bottombar" aria-label={L("التنقل", "Navigation")}>
         {BOTTOM.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}

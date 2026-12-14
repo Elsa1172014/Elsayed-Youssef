@@ -16,6 +16,7 @@ import { createSafeOpen, type SafeFetch, type SafeOpen } from "./safeFetch";
 import { diagnoseStream } from "./diagnose";
 import { randomProxyKey, relay, signProxyUrl, verifyProxyQuery } from "./hlsProxy";
 import type { SourceType, Store, UserChannel, UserSource } from "./store";
+import { matchNilesat, nameKey, nilesatEntries, NILESAT_GROUPS } from "./nilesat";
 
 const SOURCE_TYPES: SourceType[] = ["m3u_url", "m3u_file", "xtream", "xmltv", "tuner"];
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -678,6 +679,45 @@ export function buildApp({ store, auth, authenticate, secrets, fetcher, opener =
     const result = await store.importCatalog(uid, { ...f, limit, sourceId });
     if (sourceId && result.added === 0 && !(await store.countChannelsOfSource(uid, sourceId))) await store.deleteSource(uid, sourceId);
     return reply.code(201).send({ ...result, sourceId });
+  });
+
+  // ---- Nilesat: every free-to-air channel at 7°W that the free catalog has a public stream for, grouped and in order ----
+  app.get("/v1/nilesat", async () => ({ groups: NILESAT_GROUPS.map((g) => ({ id: g.id, label: g.label, count: g.lines.length })), total: NILESAT_GROUPS.reduce((n, g) => n + g.lines.length, 0) }));
+
+  app.post("/v1/me/channels/import-nilesat", async (req, reply) => {
+    const uid = uidOf(req);
+    const b = body(req);
+    const wanted = Array.isArray(b.groups) ? new Set((b.groups as unknown[]).filter((x): x is string => typeof x === "string")) : undefined;
+    const entries = nilesatEntries().filter((e) => !wanted || wanted.has(e.group.id));
+    if (!entries.length) return bad(reply, "groups must name at least one Nilesat group");
+    const pairs = matchNilesat(entries, await store.catalogNameIndex());
+    const best = new Map((await store.catalogBest(pairs.flatMap((p) => (p.match ? [p.match.id] : [])))).map((c) => [c.id, c]));
+    const mine = await store.listChannels(uid);
+    const haveUrl = new Set(mine.map((c) => c.streamUrl));
+    const haveName = new Set(mine.map((c) => `${nameKey(c.name)}|${(c.country ?? "").toUpperCase()}`));
+    const has = (name: string, country?: string) => haveName.has(`${nameKey(name)}|${(country ?? "").toUpperCase()}`) || haveName.has(`${nameKey(name)}|`);
+    const sourceId = await groupSource(uid, "النايل سات");
+    let order = await store.nextSortOrder(uid);
+    const rows: Parameters<typeof store.addChannels>[0] = [];
+    const groups = new Map<string, { id: string; label: string; added: number; already: number; missing: string[] }>();
+    for (const { entry, match } of pairs) {
+      const g = groups.get(entry.group.id) ?? { id: entry.group.id, label: entry.group.label, added: 0, already: 0, missing: [] };
+      groups.set(entry.group.id, g);
+      const c = match ? best.get(match.id) : undefined;
+      if (!c) { g.missing.push(entry.name); continue; }
+      const country = c.country ?? entry.country;
+      if (haveUrl.has(c.streamUrl) || has(c.name, country) || has(entry.name, country)) { g.already++; continue; }
+      haveUrl.add(c.streamUrl);
+      g.added++;
+      rows.push({
+        userId: uid, sourceId, name: entry.name, streamUrl: c.streamUrl, logoUrl: c.logoUrl, group: `النايل سات · ${entry.group.label}`,
+        country, languages: c.languages, categories: [...new Set([entry.group.category, ...c.categories])], sortOrder: order++, hidden: false,
+      });
+    }
+    await store.addChannels(rows);
+    if (!rows.length && !(await store.countChannelsOfSource(uid, sourceId))) await store.deleteSource(uid, sourceId);
+    const list = [...groups.values()];
+    return reply.code(201).send({ sourceId: rows.length ? sourceId : undefined, added: rows.length, already: list.reduce((n, g) => n + g.already, 0), missing: list.reduce((n, g) => n + g.missing.length, 0), total: entries.length, groups: list });
   });
 
   app.post("/v1/catalog/:id/add", async (req, reply) => {

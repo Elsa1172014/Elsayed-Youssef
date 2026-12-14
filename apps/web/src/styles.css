@@ -457,3 +457,14 @@ html.tv-mode .chips button{min-height:56px;padding:10px 20px}
 .modal-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}
 .modal-actions button{min-height:44px;padding:0 16px;border-radius:12px}
 @media(max-width:640px){.cleanup-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.modal-actions button{flex:1 1 100%}}
+
+/* ---- Nilesat panel ---- */
+.cleanup-btn.nile{background:linear-gradient(120deg,rgba(34,211,238,.18),rgba(16,185,129,.18));border-color:rgba(34,211,238,.5)}
+.nilesat-groups{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.nilesat-groups li{padding:8px 10px;border-radius:10px;background:var(--glass);border:1px solid var(--line)}
+.nilesat-groups small{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.nilesat-groups .switch{width:100%;color:var(--ink)}
+.nilesat-result{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.nilesat-result li{padding:10px 12px;border-radius:12px;background:var(--glass);border:1px solid var(--line);line-height:1.6}
+.nilesat-result details{margin-top:6px}.nilesat-result summary{cursor:pointer;color:var(--ink2);font-size:.88rem}
+.nilesat-result details p{margin:6px 0 0;font-size:.88rem;color:var(--ink2)}

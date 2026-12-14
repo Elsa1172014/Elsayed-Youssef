@@ -471,6 +471,28 @@ export class Store {
     return { added, skipped: total - added };
   }
 
+  /** Every active catalog channel that has a live stream: id, name and country only (for name matching). */
+  async catalogNameIndex(): Promise<{ id: string; name: string; country?: string }[]> {
+    const rows = (await this.db.query(
+      "SELECT id, name, country FROM catalog_channels c WHERE status='active' AND EXISTS (SELECT 1 FROM catalog_streams s WHERE s.channel_id=c.id AND s.status<>'dead')",
+    )).rows;
+    return rows.map((r) => ({ id: r.id as string, name: r.name as string, country: opt(r.country as string | null) }));
+  }
+  /** The chosen catalog channels with their single best stream each (healthy, HTTPS first, fastest). */
+  async catalogBest(ids: string[]): Promise<{ id: string; name: string; logoUrl?: string; country?: string; languages: string[]; categories: string[]; streamUrl: string }[]> {
+    if (!ids.length) return [];
+    const rows = (await this.db.query(
+      `SELECT c.id, c.name, c.logo_url, c.country, c.languages, c.categories, best.url
+         FROM catalog_channels c
+         JOIN LATERAL (SELECT url FROM catalog_streams s WHERE s.channel_id=c.id AND s.status<>'dead'
+                       ORDER BY (s.status='ok') DESC, (s.url LIKE 'https:%') DESC, s.latency_ms NULLS LAST, s.id LIMIT 1) best ON true
+        WHERE c.id = ANY($1::text[]) AND c.status='active'`, [ids],
+    )).rows;
+    return rows.map((r) => ({
+      id: r.id as string, name: r.name as string, logoUrl: opt(r.logo_url as string | null), country: opt(r.country as string | null),
+      languages: (r.languages as string[] | null) ?? [], categories: (r.categories as string[] | null) ?? [], streamUrl: r.url as string,
+    }));
+  }
   async getCatalogChannel(id: string) {
     const rows = (await this.db.query("SELECT * FROM catalog_channels WHERE id=$1", [id])).rows;
     return (await this.attachStreams(rows))[0];
