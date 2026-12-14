@@ -157,13 +157,17 @@ export function Player({ channelId, onWatched, onFailed, onPlaying: onPlayingCb,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelId, engineChoice]);
 
+  // Enlarging always means the whole screen with nothing over the picture: the real browser fullscreen first,
+  // then the phone's own video fullscreen, and only where both are missing the in-page full view (menus hidden).
   const fullscreen = () => {
     const el = box.current as (HTMLDivElement & { webkitRequestFullscreen?: () => void }) | null;
     const v = ref.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else if (el?.requestFullscreen) void el.requestFullscreen().catch(() => setTheater(true));
+    if (theater) { setTheater(false); return; }
+    if (document.fullscreenElement) { void document.exitFullscreen(); return; }
+    if (el?.requestFullscreen) void el.requestFullscreen().catch(() => setTheater(true));
+    else if (el?.webkitRequestFullscreen) { try { el.webkitRequestFullscreen(); } catch { setTheater(true); } }
     else if (v?.webkitEnterFullscreen) v.webkitEnterFullscreen(); // iPhone Safari only fullscreens the <video>
-    else setTheater((t) => !t);
+    else setTheater(true);
   };
   const pip = () => {
     const v = ref.current;
@@ -173,9 +177,13 @@ export function Player({ channelId, onWatched, onFailed, onPlaying: onPlayingCb,
   };
   useEffect(() => {
     if (!theater) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setTheater(false);
+    const root = document.documentElement;
+    root.classList.add("player-max");
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.key === "GoBack" || e.key === "BrowserBack") { e.preventDefault(); setTheater(false); }
+    };
     window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    return () => { window.removeEventListener("keydown", esc); root.classList.remove("player-max"); };
   }, [theater]);
 
   return (
@@ -196,7 +204,6 @@ export function Player({ channelId, onWatched, onFailed, onPlaying: onPlayingCb,
         <button type="button" className={engineChoice !== "auto" ? "subbtn on" : "subbtn"} onClick={() => setShowEngines((x) => !x)} aria-expanded={showEngines} title="محرك التشغيل" aria-label="محرك التشغيل">⚙</button>
         <button type="button" className={subsOn ? "subbtn on" : "subbtn"} aria-pressed={subsOn} onClick={() => setSubsOn((x) => !x)} title={subsOn && subNote ? subNote : "ترجمة عربية"} aria-label={subsOn && subNote ? `ترجمة عربية: ${subNote}` : "ترجمة عربية"}>ع</button>
         {pipOk && <button type="button" onClick={pip} aria-label="Picture in picture" title="Picture in picture">⧉</button>}
-        <button type="button" onClick={() => setTheater((t) => !t)} aria-label="Wide view" title="Wide view">▭</button>
         <button type="button" onClick={fullscreen} aria-label="Fullscreen" title="Fullscreen">⛶</button>
       </div>
       {/* Nothing is written over the picture: failures and the relay/repair notes show in the tools under the screen. */}
