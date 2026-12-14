@@ -200,8 +200,7 @@ export function Player({ channelId, onWatched, onFailed, onPlaying: onPlayingCb,
         <button type="button" onClick={() => setTheater((t) => !t)} aria-label="Wide view" title="Wide view">▭</button>
         <button type="button" onClick={fullscreen} aria-label="Fullscreen" title="Fullscreen">⛶</button>
       </div>
-      {error ? <p className="error">{error}</p> : via === "relay" && <p className="hint" title={relayTip}>ⓘ {relayLabel}</p>}
-      {!error && repaired && fixedLabel && <p className="hint">✦ {fixedLabel}</p>}
+      {/* Nothing is written over the picture: failures and the relay/repair notes show in the tools under the screen. */}
     </div>
   );
 }

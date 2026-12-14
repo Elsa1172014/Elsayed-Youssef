@@ -468,3 +468,17 @@ html.tv-mode .chips button{min-height:56px;padding:10px 20px}
 .nilesat-result li{padding:10px 12px;border-radius:12px;background:var(--glass);border:1px solid var(--line);line-height:1.6}
 .nilesat-result details{margin-top:6px}.nilesat-result summary{cursor:pointer;color:var(--ink2);font-size:.88rem}
 .nilesat-result details p{margin:6px 0 0;font-size:.88rem;color:var(--ink2)}
+
+/* ---- TV layout (Dec 14): screen fixed on the LEFT, channels scroll on the RIGHT, in Arabic and English alike ---- */
+.stage-empty{background:#000}
+.stage-empty .stage-orb{display:none}
+.stage-info:empty{display:none}
+@media(max-width:999px){ .stage.idle .stage-slot{aspect-ratio:16/9} }
+@media(min-width:1000px){
+  [dir] .live{grid-template-columns:minmax(0,1.6fr) minmax(380px,1fr);direction:ltr}
+  [dir] .live>.stage{order:0}
+  [dir] .live>.side{order:1}
+  [dir="rtl"] .live>.stage,[dir="rtl"] .live>.side{direction:rtl}
+  .live>.stage .stage-slot{width:100%}
+  .live>.side{max-height:none}
+}

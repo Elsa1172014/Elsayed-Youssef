@@ -25,9 +25,8 @@ type View = "grid" | "list";
 
 const GROUP_ICON: Record<string, string> = { all: "📺", arabic: "🌙", europe: "🏰", movies: "🎬", series: "🎞️", entertainment: "🎭", news: "📰", sports: "⚽", kids: "🧸", music: "🎵", documentary: "🌍", religious: "🕌", other: "✳️" };
 const TAB_ICON: Record<Tab, string> = { live: "📡", hub: "🎬", web: "🔎", youtube: "▶", news: "⚽", guide: "🗓", catalog: "🌐", premium: "💎", manage: "⚙" };
-const PRIMARY: Tab[] = ["live", "hub", "guide", "catalog", "news"];
-const MORE: Tab[] = ["web", "youtube", "premium", "manage"];
-const BOTTOM: Tab[] = ["live", "hub", "guide", "news"];
+const PRIMARY: Tab[] = ["live", "guide", "catalog", "youtube"];
+const BOTTOM: Tab[] = ["live", "guide", "catalog", "youtube"];
 
 // Packaged TV builds (Tizen/webOS) set VITE_API_BASE at build time; the web build uses the dev proxy / same origin.
 setBase((import.meta.env.VITE_API_BASE as string | undefined) ?? "");
@@ -354,15 +353,7 @@ export function App() {
           <span className="brand-name">Smart Receiver</span>
         </button>
         <nav className="topnav" aria-label={L("الأقسام", "Sections")}>
-          {PRIMARY.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
-          <div className="menu-wrap">
-            <button aria-expanded={menu === "more"} aria-pressed={MORE.includes(tab)} onClick={() => setMenu(menu === "more" ? "" : "more")}>⋯ {L("المزيد", "More")}</button>
-            {menu === "more" && (
-              <div className="menu" role="menu">
-                {MORE.map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
-              </div>
-            )}
-          </div>
+          {PRIMARY.map((x) => <button key={x} aria-pressed={x === "youtube" ? tab === "live" && ytOpen : tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
         </nav>
         <label className="searchpill">
           <span aria-hidden="true">⌕</span>
@@ -416,10 +407,7 @@ export function App() {
                     {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
                   </>
                 ) : (
-                  <div className="stage-empty">
-                    <div className="stage-orb" aria-hidden="true" />
-                    <h2>{L("ماذا تشاهد الليلة؟", "What are you watching tonight?")}</h2>
-                    <p>{s.pick}</p>
+                  <div className="stage-empty" aria-label={s.pick}>
                     {numBuf && <div className="numosd" aria-live="polite">{numBuf}</div>}
                   </div>
                 )}
@@ -456,17 +444,7 @@ export function App() {
                   <ChannelTools lang={lang} channel={selected} position={position} total={visible.length} isFav={favs.includes(selected.id)} alternatives={alternatives} failed={failed} onPrev={() => zap(-1)} onNext={() => zap(1)} onToggleFav={() => toggleFav(selected.id)} onReload={() => playChannel(selected)} onPlay={playChannel} />
                   <div className="stage-ai"><span>{L("مساعد التشغيل الذكي", "Smart playback assistant")}</span><AiButton s={s} lang={lang} channel={selected} channels={channels} onPick={(x) => playChannel(x)} onPlayed={playChannel} onNavigate={setTab} /></div>
                 </>
-              ) : (
-                <div className="stage-tips">
-                  <h3>{L("تحكّم كالتلفاز", "Control it like a TV")}</h3>
-                  <ul>
-                    <li><kbd>↑</kbd><kbd>↓</kbd> {L("تقليب القنوات", "Zap channels")}</li>
-                    <li><kbd>0–9</kbd> {L("اكتب رقم القناة", "Type a channel number")}</li>
-                    <li><kbd>F</kbd> {L("المفضلة", "Favourite")} · <kbd>R</kbd> {L("إعادة التشغيل", "Reload")}</li>
-                  </ul>
-                  {stats && <p className="stage-stats"><b>{channels.filter((c) => !c.hidden).length.toLocaleString()}</b> {L("قناة في قائمتك", "channels in your list")}</p>}
-                </div>
-              )}
+              ) : null}
             </aside>
           </section>
 
@@ -599,14 +577,8 @@ export function App() {
       {nilesat && <NilesatPanel lang={lang} favs={favs} onClose={() => setNilesat(false)} onCleanup={() => { setNilesat(false); setCleanup(true); }} onDone={async () => { await refresh(); setHits(null); setQuery(""); setGroup("arabic"); }} />}
       {cleanup && <CleanupPanel lang={lang} channels={channels} favs={favs} regionName={regionName} okIds={okIds} onClose={() => setCleanup(false)} onDone={refresh} />}
       <nav className="bottombar" aria-label={L("التنقل", "Navigation")}>
-        {BOTTOM.map((x) => <button key={x} aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}
-        <button aria-pressed={MORE.includes(tab) || tab === "catalog"} onClick={() => setMenu(menu === "more" ? "" : "more")}><span aria-hidden="true">⋯</span><small>{L("المزيد", "More")}</small></button>
+        {BOTTOM.map((x) => <button key={x} aria-pressed={x === "youtube" ? tab === "live" && ytOpen : tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span><small>{tabLabel(x)}</small></button>)}
       </nav>
-      {menu === "more" && (
-        <div className="sheet" role="menu">
-          {[...MORE, "catalog" as Tab].map((x) => <button key={x} role="menuitem" aria-pressed={tab === x} onClick={() => go(x)}><span aria-hidden="true">{TAB_ICON[x]}</span> {tabLabel(x)}</button>)}
-        </div>
-      )}
     </div>
   );
 }
